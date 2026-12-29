@@ -1,7 +1,16 @@
 # NeoMusic-KMP Plan
 
-> **Session scope rule**: Execute **at most one Phase per main-agent session**. Do not attempt Phase 1 and Phase 2 in the same run.
+> **Session scope rule**: Execute **at most one Sub-Phase (1A / 1B / 1C / 1D / 2) per main-agent session** (onion-layered progression). Keep all specs and phase progress documents durable so every layer can be revisited cleanly.
 > **Orchestration**: Load `.agents/skills/meat-proxy/SKILL.md` and `.agents/skills/prompting/SKILL.md` before writing task specs or dispatching workers. Dispatch reviewers with `.agents/skills/reviewing/SKILL.md`.
+> **Model preference (locked)**: Use **Gemini Helium (High)** (`Gemini Helium (High)`) for all dispatched subagents (workers, researchers, and reviewers). Do not ask again unless the user changes this preference.
+> **Sub-agent sizing discipline (locked)**: Keep **≤ 3 concurrent workers** in flight and target **≤ 1,000 LOC** per worker task. **Never guess details**—research exact NeoMusic upstream and Zafiro files first and cite real source paths in every spec and task file.
+> **Naming & Isolation (locked)**:
+> - Kotlin root package: `com.niki914.neomusic`
+> - iOS App Bundle ID: `com.elsterlee.NeoMusic.kmp` (Widget: `com.elsterlee.NeoMusic.kmp.Widget`, App Group: `group.com.elsterlee.NeoMusic.kmp`) so it installs side-by-side with upstream NeoMusic without overwriting it.
+> - iOS App Display Name: stays **`NeoMusic`**.
+> - Upstream file paths and Swift symbol names stay untouched wherever possible for low-friction `upstream/main` merges.
+> **Persistence (locked)**: Room KMP (`2.7.2`) + `androidx.sqlite:sqlite-bundled` (`2.5.2`) for structured multiplatform storage + atomic JSON snapshots + `CredentialStore` abstraction (matching Zafiro).
+> **iOS delivery preference (locked)**: The user does not use Xcode GUI. Deliver testable unsigned IPAs via CLI (`build-ipa.sh` -> `dist/*.ipa`) alongside automated KMP/Xcode verification.
 
 ---
 
@@ -110,23 +119,48 @@ Verify exact file contents directly before editing; this baseline captures initi
 
 ---
 
-## 6. Two-Phase Roadmap
+## 6. Onion-Layered Roadmap (Sub-Phases 1A → 1D → 2)
 
-### Phase 1: KMP Core + iOS Rebind (Make iOS Work Again)
+Every Sub-Phase is a self-contained, green-verified layer (≤ 3 concurrent workers, ≤ 1,000 LOC target per worker, exact upstream + Zafiro source anchors). Keep all phase records and `.tmp/` specs durable for revisiting.
 
-**Goal**: Establish the KMP Gradle build in this repo, port the NetEase backend + lyrics + clean MVI layer into KMP, export `NeoMusicCore.xcframework` via SKIE, and rebind NeoMusic's iOS SwiftUI app so it compiles and runs on iPhone with KMP driving NetEase features.
+### Phase 1A: Gradle KMP Skeleton + `:music-domain` Contracts + Crypto/Transport Foundation
+- **Goal**: Establish the 4-module KMP Gradle build (`com.niki914.neomusic`), lock decoupled `:music-domain` contracts and pure models, and implement `:netease-protocol` EAPI/WEAPI crypto + Ktor (`OkHttp`/`Darwin`) transport + NCM audio decryption with golden `commonTest` parity.
+- **Status**: Done (Verified — JVM & `iosSimulatorArm64` tests green; `androidMain`, `jvm`, `iosArm64`, `iosSimulatorArm64` compile across all 4 modules; upstream iOS boundary check passed)
+- **Workstreams (≤ 3 parallel workers)**:
+  1. **Gradle KMP Skeleton**: Root `settings.gradle.kts`, `build.gradle.kts`, `gradle/libs.versions.toml`, Gradle wrapper (aligned with Zafiro Kotlin `2.2.0` / KSP `2.3.6` / AGP `9.1.1` / Room `2.7.2` / SKIE `0.10.16`), 4 modules (`:music-domain`, `:netease-protocol`, `:netease-feature`, `:shared-apple`) targeting `android`, `jvm`, `iosArm64`, `iosSimulatorArm64`, plus `UPSTREAM_SYNC.md` pinned to `c5a6147`.
+  2. **`:music-domain` Contracts & Models**: Pure UI/protocol-agnostic domain models (`Track`, `Playlist`, `Album`, `Artist`, `HomeShelf`, `LyricDocument`, `PlaybackStream`, `AccountSession`, etc.) and pluggable gateway interfaces (`AccountGateway`, `CatalogGateway`, `PlaylistWriteGateway`, `PlaybackGateway`, `LyricsGateway`, `LyricsProvider`, `CredentialStore`).
+  3. **`:netease-protocol` Crypto, Transport & NCM**: EAPI (AES-128-ECB + MD5) and WEAPI (AES-128-CBC + RSA Raw) behind `eapiPost`/`weapiPost`, Ktor Client (`OkHttp` on JVM/Android, `Darwin` on Apple), cookie/redirect/header primitives, NCM audio decryption, and golden crypto/signing/NCM `commonTest` vectors ported from `NeoMusicTests/`.
+- **Exit Gate**: `./gradlew :music-domain:check :netease-protocol:jvmTest :netease-protocol:iosSimulatorArm64Test` green; iOS Xcode project untouched and intact.
 
-**Milestones**:
-1. **Gradle & KMP Skeleton**: Add root Gradle KMP build (`:music-domain`, `:netease-protocol`, `:netease-feature`, `:shared-apple`) coexisting cleanly with `NeoMusic.xcodeproj` / `project.yml`.
-2. **Contracts & Protocol Parity (`:music-domain` + `:netease-protocol`)**: Define decoupled gateway contracts and pure models; implement EAPI/WEAPI crypto, Ktor Client (`OkHttp` + `Darwin`), 53 NetEase endpoints, `NeteaseRecommendPageParser` blocks, NCM decryption, and pluggable lyrics/AMLL TTML providers. Port golden test assertions from `NeteaseAccountClientTests.swift` and pass `commonTest` on JVM + `iosSimulatorArm64Test`.
-3. **MVI Feature Core (`:netease-feature`)**: Implement UI-agnostic MVI stores/repositories depending strictly on `:music-domain` contracts (account, home feed, library/playlists, artist/album, search, downloads/cache, queue state) and KMP persistence.
-4. **Apple Export & iOS Rebind (`:shared-apple` + Thin Swift Adapter)**: Export `NeoMusicCore.xcframework` via SKIE, wire thin Swift `@Observable` adapters into NeoMusic iOS (preserving `FrontAM`, `FFmpegAudio`, `AudioTags`, `AutoMix`, `LocalLibrary`), and record the synced upstream commit SHA in `UPSTREAM_SYNC.md`.
+### Phase 1B: `:netease-protocol` Complete Endpoints, Homepage Block Parser & Pluggable Lyrics
+- **Goal**: Achieve full backend protocol parity across all 53 NetEase endpoints, homepage block parsing, and pluggable lyrics providers.
+- **Status**: Pending
+- **Workstreams (≤ 3 parallel workers)**:
+  1. Account, Library, Playlist Writes, Avatar, Playback Report, Download Client endpoints + `commonTest`.
+  2. Catalog, Artist, Album, Search, Song Payload endpoints + `commonTest`.
+  3. `NeteaseRecommendPageParser` (+ `+Blocks`) and pluggable `LyricsGateway` (NetEase YRC/LRC + AMLL TTML parser/client) + `commonTest`.
+- **Exit Gate**: All 53 endpoints, homepage block parser, and lyrics parsers pass `jvmTest` and `iosSimulatorArm64Test` with parity against `NeteaseAccountClientTests.swift` and lyrics tests.
 
-**Phase 1 Completion Criteria**:
-- All KMP `commonTest` suites pass on JVM and `iosSimulatorArm64Test` (including crypto, EAPI/WEAPI request signing, homepage block parsing, and lyrics parsing).
-- `:shared-apple` builds `NeoMusicCore.xcframework` cleanly for `iosArm64` and `iosSimulatorArm64`.
-- `NeoMusic` iOS builds cleanly under Xcode 27.3 and passes end-to-end verification on iPhone/simulator: WebView login -> home feed -> search -> artist/album -> lossless playback via existing `FFmpegAudio` -> synced lyrics -> playlist/favorite mutations -> cold restart persistence.
-- Non-NetEase iOS UI/playback files remain minimally touched to preserve upstream mergeability.
+### Phase 1C: `:netease-feature` KMP MVI Core + Room KMP Persistence
+- **Goal**: Implement the UI-agnostic shared MVI layer depending strictly on `:music-domain`, backed by Room KMP (`sqlite-bundled`) and atomic JSON persistence.
+- **Status**: Pending
+- **Workstreams (≤ 3 parallel workers)**:
+  1. Shared KMP `MviStore<Intent, State, Effect>` (mirroring Zafiro's MVI mental model) + Room KMP (`2.7.2`, `sqlite-bundled:2.5.2`) database/entities/DAOs + atomic JSON store + JVM/iOS persistence tests.
+  2. MVI Stores Batch 1: Account/Session, Home Feed, Search, Artist/Album Stores + unit tests.
+  3. MVI Stores Batch 2: Library/Music (playlists/favorites/writes), Download & Audio Cache orchestration, Queue/Playback Report Stores + unit tests.
+- **Exit Gate**: `:netease-feature` `jvmTest` and `iosSimulatorArm64Test` (including cold-restart Room persistence tests) all green.
+
+### Phase 1D: `:shared-apple` SKIE XCFramework + iOS Thin Adapter Rebind + Unsigned IPA
+- **Goal**: Export `NeoMusicCore.xcframework` via SKIE, wire thin Swift `@Observable` adapters into `NeoMusic/Core/Netease/` (and lyrics parsing seam) with side-by-side Bundle ID `com.elsterlee.NeoMusic.kmp` (display name `NeoMusic`), and deliver a sideloadable unsigned IPA via CLI.
+- **Status**: Pending
+- **Workstreams (2 small waves, ≤ 3 workers each)**:
+  - **Wave 1**: `:shared-apple` (`NeoMusicAppleRuntime`, SKIE `NeoMusicCore.xcframework`, `shared-apple/Package.swift` + Swift smoke tests), Xcode/SPM wiring (`com.elsterlee.NeoMusic.kmp`, Widget `com.elsterlee.NeoMusic.kmp.Widget`, App Group `group.com.elsterlee.NeoMusic.kmp`, App Name `NeoMusic`), `scripts/check-module-boundaries.py` update, and root `./build-ipa.sh`.
+  - **Wave 2**: Thin Swift `@Observable` adapters replacing `NeoMusic/Core/Netease/` (and lyrics fetch/parse seam) split into 3 domain workers (Account+Home / Music+Artist+Search / Download+Cache+Lyrics), keeping `NeoMusic/App/`, `Features/`, `Core/Playback/`, `LocalMusic/`, `FrontAM`, `FFmpegAudio`, and `AudioTags` minimally touched.
+- **Exit Gate**:
+  - All KMP `commonTest` suites pass on JVM and `iosSimulatorArm64Test`.
+  - `:shared-apple` builds `NeoMusicCore.xcframework` cleanly for `iosArm64` and `iosSimulatorArm64`.
+  - `xcodebuild`, `NeoMusicTests`, and `scripts/check-module-boundaries.py` pass cleanly.
+  - `./build-ipa.sh` produces unsigned `dist/NeoMusic-*.ipa` ready for side-by-side iPhone acceptance: WebView login -> home feed -> search -> artist/album -> lossless playback via existing `FFmpegAudio` -> synced lyrics -> playlist/favorite mutations -> cold restart persistence.
 
 ---
 
