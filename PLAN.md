@@ -134,7 +134,7 @@ Every Sub-Phase is a self-contained, green-verified layer (≤ 3 concurrent work
 
 ### Phase 1B: `:netease-protocol` Complete Endpoints, Homepage Block Parser & Pluggable Lyrics
 - **Goal**: Achieve full backend protocol parity across all 53 NetEase endpoints, homepage block parsing, and pluggable lyrics providers.
-- **Status**: Pending
+- **Status**: Done (Verified — JVM & `iosSimulatorArm64` tests green across `:music-domain` and `:netease-protocol`; `androidMain`, `jvm`, `iosArm64`, `iosSimulatorArm64` compile across all 4 modules; `.githooks` 0 errors/0 warnings; upstream Swift/Xcode files untouched)
 - **Workstreams (≤ 3 parallel workers)**:
   1. Account, Library, Playlist Writes, Avatar, Playback Report, Download Client endpoints + `commonTest`.
   2. Catalog, Artist, Album, Search, Song Payload endpoints + `commonTest`.

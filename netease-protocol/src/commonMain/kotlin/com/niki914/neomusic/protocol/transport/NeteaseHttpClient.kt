@@ -18,6 +18,7 @@ import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.http.URLParserException
 import io.ktor.http.Url
 import io.ktor.http.content.ByteArrayContent
 import kotlinx.coroutines.CancellationException
@@ -49,6 +50,27 @@ internal data class PreparedHttpRequest(
     val credential: AuthCredential?,
     val snapshot: CookieSnapshot,
 )
+
+data class RawHttpResponse(
+    val statusCode: Int,
+    val contentType: String?,
+    val body: ByteArray,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is RawHttpResponse) return false
+        return statusCode == other.statusCode &&
+            contentType == other.contentType &&
+            body.contentEquals(other.body)
+    }
+
+    override fun hashCode(): Int {
+        var result = statusCode
+        result = 31 * result + (contentType?.hashCode() ?: 0)
+        result = 31 * result + body.contentHashCode()
+        return result
+    }
+}
 
 class NeteaseHttpClient(
     engine: HttpClientEngine? = null,
@@ -112,13 +134,33 @@ class NeteaseHttpClient(
 
     suspend fun rawPost(url: String, headers: Map<String, String>, body: ByteArray, contentType: String): ByteArray {
         currentCoroutineContext().ensureActive()
-        val target = try { Url(url) } catch (e: IllegalArgumentException) { throw DomainError.RequestEncoding("Invalid URL: $url", e) }
+        val target = parseRequestUrl(url)
         val response = executePost(target, headers, ByteArrayContent(body, ContentType.parse(contentType)))
         currentCoroutineContext().ensureActive()
         val status = response.status.value
         if (status == 401) throw DomainError.AuthenticationRequired
         if (status !in 200..299) throw DomainError.Http(status)
         return response.readRawBytes()
+    }
+
+    suspend fun rawGet(url: String, headers: Map<String, String> = emptyMap()): RawHttpResponse {
+        currentCoroutineContext().ensureActive()
+        val target = parseRequestUrl(url)
+        val response = executeRequest(HttpMethod.Get, target, headers, null)
+        currentCoroutineContext().ensureActive()
+        return RawHttpResponse(
+            statusCode = response.status.value,
+            contentType = response.headers[HttpHeaders.ContentType],
+            body = response.readRawBytes(),
+        )
+    }
+
+    private fun parseRequestUrl(url: String): Url = try {
+        Url(url)
+    } catch (e: URLParserException) {
+        throw DomainError.RequestEncoding("Invalid URL: $url", e)
+    } catch (e: IllegalArgumentException) {
+        throw DomainError.RequestEncoding("Invalid URL: $url", e)
     }
 
     suspend fun clearSessionCookies(credential: AuthCredential) = sessionCookieJar.clear(credential)
