@@ -19,33 +19,42 @@ Verbatim user direction:
 > You must write down that we need to reference Zafiro but not all of it, because I said, this project is very geek. We take the parts like MEI structure the way we make it clean on compose.
 >
 > Also, we want to make it possible that we have multiple flavors of IPA and APK in the future. That's a wish. It doesn't necessarily mean we have to achieve this goal, but it just it's just a fantasy. We have different flavor. And we could build multiple product at once. Have different UI interface for example, I could make a material one on Android and the one who tries to copy Apple Music on Android as well with the share MVI logic under the hood which means the data source, yeah, and so go.
+>
+> Just make it extendable for everything, all the things we consider is extendable and 解耦. That's what we need for to have a future features and different flavors and multi-platforms that's all we need right so you just have to keep this attention is enough.
 
 ---
 
 ## 2. Architecture & Design Guardrails
 
-### Core Layering (UI-Agnostic Shared Brain)
+### Core Layering (Decoupled, Extendable, UI-Agnostic Shared Brain)
 
-Keep the shared KMP modules completely free of UI framework and design-system assumptions (no Material 3 tokens, no SwiftUI/FrontAM concepts, no platform audio player dependencies).
+Separate **contracts**, **protocol implementations**, **MVI state**, and **platform shells** so every layer stays decoupled (解耦) and replaceable via thin glue adapters:
 
-1. **`:netease-protocol` (KMP `commonMain`, `jvmAndAndroidMain`, `appleMain`)**
-   - `HttpEngine` abstraction (OkHttp on Android/JVM, Ktor Darwin on Apple).
-   - EAPI (AES-128-ECB + MD5) and WEAPI (AES-128-CBC + RSA Raw) encryption, cookie/redirect handling, NCM audio decryption.
-   - All NetEase API clients, recommend homepage block parser, data models, and AMLL TTML / YRC / LRC lyrics parsing.
-2. **`:netease-feature` (KMP `commonMain`)**
-   - Clean MVI domain/store layer (`State`, `Intent`, `Effect`, `StateFlow` / `SharedFlow`) covering account/session, home feed, library/playlists, artist/album, search, downloads/cache metadata, and playback queue state.
+1. **`:music-domain` (Contracts & Pure Models, KMP `commonMain`)**
+   - Pure, UI-agnostic and protocol-agnostic domain models (`Track`, `Playlist`, `Album`, `Artist`, `HomeShelf`, `LyricDocument`, `PlaybackStream`, `AccountSession`).
+   - Clean service/gateway interfaces (`AccountGateway`, `CatalogGateway`, `PlaylistWriteGateway`, `PlaybackGateway`, `LyricsGateway`) with zero EAPI/WEAPI, JSON, `.so`, SwiftUI, or Material concepts leaking into signatures.
+   - Pluggable extension seams kept clean from day one:
+     - Credential/auth injection decoupled from transport (so QR login or other auth flows plug in alongside WebView cookie login later without touching stores).
+     - `LyricsGateway` composed from pluggable `LyricsProvider` strategies (NetEase YRC/LRC + AMLL TTML in Phase 1; additional providers later).
+2. **`:netease-protocol` (Default NetEase Implementation, KMP `commonMain`, `jvmAndAndroidMain`, `appleMain`)**
+   - **Networking**: **Ktor Client** (`ktor-client-core` + `kotlinx.serialization`) using `ktor-client-okhttp` on Android/JVM and `ktor-client-darwin` (`NSURLSession`) on Apple. Do not use Retrofit.
+   - EAPI (AES-128-ECB + MD5) and WEAPI (AES-128-CBC + RSA Raw) encryption behind unified request primitives (`eapiPost` / `weapiPost`), cookie/redirect handling, NCM audio decryption.
+   - Implements the `:music-domain` gateway interfaces using NeoMusic's 53 NetEase endpoints, homepage block parser, and AMLL/YRC/LRC lyrics parsers.
+3. **`:netease-feature` (Shared MVI Layer, KMP `commonMain`)**
+   - Depends **only** on `:music-domain` contracts (never on `:netease-protocol` internals), injected via clean DI/constructor wiring.
+   - Clean MVI stores (`State`, `Intent`, `Effect`, `StateFlow` / `SharedFlow`) covering account/session, home feed, library/playlists, artist/album, search, downloads/cache metadata, and playback queue state.
    - Cross-platform persistence (Room KMP + `sqlite-bundled` and/or atomic JSON stores; credentials abstracted for Keychain / Android Keystore).
-3. **`:shared-apple` (KMP Apple Umbrella + SKIE)**
+4. **`:shared-apple` (KMP Apple Umbrella + SKIE)**
    - Exports static `NeoMusicCore.xcframework` (`iosArm64`, `iosSimulatorArm64`; add `macosArm64` only if needed) via `co.touchlab.skie` so Kotlin `Flow` -> Swift `AsyncSequence`, `suspend` -> `async`, `sealed interface` -> Swift `enum`.
-4. **Platform Shells (Native UI + Native Audio)**
+5. **Platform Shells (Native UI + Native Audio)**
    - **iOS (`NeoMusic/`)**: Retain upstream `FrontAM` SwiftUI UI, `Packages/FFmpegAudio`, `Packages/AudioTags`, `Core/Playback/AutoMix` (BeatNet CoreML), and local scanner. Connect `NeoMusicCore.xcframework` via a **thin Swift adapter layer**.
    - **Android (`androidApp/`)**: Native Jetpack Compose + Material You (Material 3 Expressive) + Media3/ExoPlayer + foreground media service + WebView login (`MUSIC_U` cookie) + local audio scanner.
 
-### Future Multi-Flavor Guardrail (Aspiration, Not MVP Scope)
+### Extensibility & Multi-Flavor Guardrail (Design Discipline, Not Phase 1 Scope)
 
-Do **not** build multiple flavors in Phase 1 or Phase 2, but enforce one strict boundary so it stays free later:
-- Shared MVI `State` / `Intent` / `Effect` and data repositories represent **semantic music domain state** (tracks, shelves, playback state, lyric lines, actions)—never layout or theme concepts.
-- That enables future APK/IPA product flavors (e.g., Android `materialYou` flavor + Android `appleMusic` flavor, or alternate SwiftUI IPA shells) to swap only the UI module while reusing 100% of the KMP MVI + data source core.
+Do **not** build extra features, extra sources, or multiple flavors in Phase 1. Enforce decoupling so they remain thin-glue additions later:
+- **New backends / sources**: Adding new NetEase endpoints (e.g., QR login, recent songs, history daily), wrapping an external bridge via thin glue, or adding another music source requires only implementing `:music-domain` gateways—zero MVI or UI rewrites.
+- **Multiple APK/IPA flavors**: Shared MVI `State` / `Intent` / `Effect` represent semantic music state only, letting future flavors (e.g., Android Material You APK + Apple-Music-style Android APK + alternate iOS SwiftUI shells) swap only the UI layer over the exact same KMP core.
 
 ---
 
@@ -108,9 +117,9 @@ Verify exact file contents directly before editing; this baseline captures initi
 **Goal**: Establish the KMP Gradle build in this repo, port the NetEase backend + lyrics + clean MVI layer into KMP, export `NeoMusicCore.xcframework` via SKIE, and rebind NeoMusic's iOS SwiftUI app so it compiles and runs on iPhone with KMP driving NetEase features.
 
 **Milestones**:
-1. **Gradle & KMP Skeleton**: Add root Gradle KMP build (`:netease-protocol`, `:netease-feature`, `:shared-apple`) coexisting cleanly with `NeoMusic.xcodeproj` / `project.yml`.
-2. **Protocol & Crypto Parity (`:netease-protocol`)**: Port EAPI/WEAPI crypto, `HttpEngine` (OkHttp + Ktor Darwin), 53 NetEase endpoints, `NeteaseRecommendPageParser` blocks, NCM decryption, and lyrics/AMLL TTML parser. Port golden test assertions from `NeteaseAccountClientTests.swift` and pass `commonTest` on JVM + `iosSimulatorArm64Test`.
-3. **MVI Feature Core (`:netease-feature`)**: Implement UI-agnostic MVI stores/repositories (account, home feed, library/playlists, artist/album, search, downloads/cache, queue state) and KMP persistence.
+1. **Gradle & KMP Skeleton**: Add root Gradle KMP build (`:music-domain`, `:netease-protocol`, `:netease-feature`, `:shared-apple`) coexisting cleanly with `NeoMusic.xcodeproj` / `project.yml`.
+2. **Contracts & Protocol Parity (`:music-domain` + `:netease-protocol`)**: Define decoupled gateway contracts and pure models; implement EAPI/WEAPI crypto, Ktor Client (`OkHttp` + `Darwin`), 53 NetEase endpoints, `NeteaseRecommendPageParser` blocks, NCM decryption, and pluggable lyrics/AMLL TTML providers. Port golden test assertions from `NeteaseAccountClientTests.swift` and pass `commonTest` on JVM + `iosSimulatorArm64Test`.
+3. **MVI Feature Core (`:netease-feature`)**: Implement UI-agnostic MVI stores/repositories depending strictly on `:music-domain` contracts (account, home feed, library/playlists, artist/album, search, downloads/cache, queue state) and KMP persistence.
 4. **Apple Export & iOS Rebind (`:shared-apple` + Thin Swift Adapter)**: Export `NeoMusicCore.xcframework` via SKIE, wire thin Swift `@Observable` adapters into NeoMusic iOS (preserving `FrontAM`, `FFmpegAudio`, `AudioTags`, `AutoMix`, `LocalLibrary`), and record the synced upstream commit SHA in `UPSTREAM_SYNC.md`.
 
 **Phase 1 Completion Criteria**:
