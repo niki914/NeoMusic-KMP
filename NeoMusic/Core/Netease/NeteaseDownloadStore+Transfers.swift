@@ -54,7 +54,7 @@ extension NeteaseDownloadStore {
     }
 
     nonisolated static func transferFilename(_ id: UUID) -> String {
-        id.uuidString + ".transfer"
+        id.uuidString.lowercased() + ".transfer"
     }
 
     nonisolated static func indexedLyricsPath(_ record: NeteaseDownloadRecord) -> String? {

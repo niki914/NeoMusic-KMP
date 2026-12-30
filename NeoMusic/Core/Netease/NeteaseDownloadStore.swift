@@ -400,7 +400,7 @@ final class NeteaseDownloadStore {
     }
 
     func finishBackgroundDelivery(_ deliveredIDs: Set<UUID>) async {
-        let stringIDs = Set(deliveredIDs.map(\.uuidString))
+        let stringIDs = Set(deliveredIDs.map { $0.uuidString.lowercased() })
         try? await kmpStoreBox.value.finishBackgroundDelivery(deliveredIds: stringIDs)
     }
 }

@@ -80,17 +80,23 @@ final class NeteaseDownloadTransport: NSObject, URLSessionDownloadDelegate, @unc
         kmpEventHandler = { event in
             switch event {
             case let .progress(id, fraction):
-                _ = emitter.tryEmit(event: DownloadTransportEventProgress(jobId: id.uuidString, fraction: fraction))
-            case .waiting:
-                break
+                if !emitter.tryEmit(event: DownloadTransportEventProgress(jobId: id.uuidString.lowercased(), fraction: fraction)) {
+                    AppLogger.download.error("download.transport.emit_dropped kind=progress job=\(id.uuidString.lowercased(), privacy: .public)")
+                }
+            case let .waiting(id):
+                AppLogger.download.notice("download.transport.waiting job=\(id.uuidString.lowercased(), privacy: .public)")
             case let .completed(id, file):
-                _ = emitter.tryEmit(
-                    event: DownloadTransportEventStaged(jobId: id.uuidString, stagedFilename: file.lastPathComponent)
-                )
+                if !emitter.tryEmit(
+                    event: DownloadTransportEventStaged(jobId: id.uuidString.lowercased(), stagedFilename: file.lastPathComponent)
+                ) {
+                    AppLogger.download.error("download.transport.emit_dropped kind=staged job=\(id.uuidString.lowercased(), privacy: .public)")
+                }
             case let .failed(id, message, cancelled):
-                _ = emitter.tryEmit(
-                    event: DownloadTransportEventFailed(jobId: id.uuidString, message: message, isCancelled: cancelled)
-                )
+                if !emitter.tryEmit(
+                    event: DownloadTransportEventFailed(jobId: id.uuidString.lowercased(), message: message, isCancelled: cancelled)
+                ) {
+                    AppLogger.download.error("download.transport.emit_dropped kind=failed job=\(id.uuidString.lowercased(), privacy: .public)")
+                }
             }
         }
         return KMPDownloadTransportAdapter(transport: self, emitter: emitter)
@@ -294,7 +300,7 @@ private final class KMPDownloadTransportAdapter: NSObject, DownloadTransport, @u
         let policies = await transport.activeTransferPolicies()
         var mapped: [String: Any] = Dictionary(minimumCapacity: policies.count)
         for (id, value) in policies {
-            mapped[id.uuidString] = value.map { NSNumber(value: $0) as Any } ?? NSNull()
+            mapped[id.uuidString.lowercased()] = value.map { NSNumber(value: $0) as Any } ?? NSNull()
         }
         return mapped
     }
