@@ -1,13 +1,23 @@
 import Foundation
+@preconcurrency import NeoMusicCore
 
 @MainActor
 final class NeteaseDownloadTransport: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     enum Event: Sendable {
         case progress(UUID, Double), waiting(UUID), completed(UUID, URL), failed(UUID, String, cancelled: Bool)
     }
-    static let identifier = "com.elsterlee.NeoMusic.downloads"
+
+    static let identifier = "com.elsterlee.NeoMusic.kmp.downloads"
+    static let shared = NeteaseDownloadTransport(
+        spool: URL(
+            fileURLWithPath: NeoMusicApplePaths.companion.defaultSandbox().downloadsDir,
+            isDirectory: true
+        ).appending(path: "Transfers", directoryHint: .isDirectory)
+    )
+
     private static var backgroundCompletions: [() -> Void] = []
     private static weak var activeBackgroundTransport: NeteaseDownloadTransport?
+
     static func handleEvents(identifier: String, completion: @escaping () -> Void) {
         guard identifier == Self.identifier else { completion(); return }
         backgroundCompletions.append(completion)
@@ -21,6 +31,7 @@ final class NeteaseDownloadTransport: NSObject, URLSessionDownloadDelegate, @unc
 
     var onEvent: ((Event) -> Void)?
     var onFinishedEvents: ((Set<UUID>) async -> Void)?
+    private var kmpEventHandler: ((Event) -> Void)?
     private var deliveredIDs: Set<UUID> = []
     private var pendingFinishedEvents = false
     nonisolated let spool: URL
@@ -31,14 +42,17 @@ final class NeteaseDownloadTransport: NSObject, URLSessionDownloadDelegate, @unc
     private var activeTasks: [Int: URLSessionTask] = [:]
     private var completedBeforeRestore: Set<Int> = []
     private var hasRestoredTasks = false
+
     private struct CancellationBatch {
         var remaining: Set<Int>
         let continuation: CheckedContinuation<Void, Never>
     }
+
     private struct ProgressThrottle {
         let id: UUID
         var lastPercent: Int
     }
+
     private let progressLock = NSLock()
     nonisolated(unsafe) private var progressByTaskID: [Int: ProgressThrottle] = [:]
     private var cancellationBatches: [UUID: CancellationBatch] = [:]
@@ -59,6 +73,27 @@ final class NeteaseDownloadTransport: NSObject, URLSessionDownloadDelegate, @unc
                 _ = ensureSession()
             }
         }
+    }
+
+    func makeKmpDownloadTransport() -> any DownloadTransport {
+        let emitter = AppleDownloadEventEmitter(capacity: Int32.max)
+        kmpEventHandler = { event in
+            switch event {
+            case let .progress(id, fraction):
+                _ = emitter.tryEmit(event: DownloadTransportEventProgress(jobId: id.uuidString, fraction: fraction))
+            case .waiting:
+                break
+            case let .completed(id, file):
+                _ = emitter.tryEmit(
+                    event: DownloadTransportEventStaged(jobId: id.uuidString, stagedFilename: file.lastPathComponent)
+                )
+            case let .failed(id, message, cancelled):
+                _ = emitter.tryEmit(
+                    event: DownloadTransportEventFailed(jobId: id.uuidString, message: message, isCancelled: cancelled)
+                )
+            }
+        }
+        return KMPDownloadTransportAdapter(transport: self, emitter: emitter)
     }
 
     @discardableResult
@@ -101,8 +136,6 @@ final class NeteaseDownloadTransport: NSObject, URLSessionDownloadDelegate, @unc
     }
 
     func cancel(ids: Set<UUID>) async {
-        // A terminal delegate event can still be en route after the session stops enumerating its task,
-        // whereas an already-.completed task will never emit another didCompleteWithError callback.
         let matched = activeTasks.values.filter {
             $0.taskDescription.flatMap(UUID.init(uuidString:)).map(ids.contains) == true
         }
@@ -116,14 +149,21 @@ final class NeteaseDownloadTransport: NSObject, URLSessionDownloadDelegate, @unc
         }
         guard !liveTasks.isEmpty else { return }
         await withCheckedContinuation { continuation in
-            cancellationBatches[UUID()] = .init(remaining: Set(liveTasks.map(\.taskIdentifier)), continuation: continuation)
+            cancellationBatches[UUID()] = .init(
+                remaining: Set(liveTasks.map(\.taskIdentifier)),
+                continuation: continuation
+            )
             for task in liveTasks { task.cancel() }
         }
     }
 
-    nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                               didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
-                               totalBytesExpectedToWrite: Int64) {
+    nonisolated func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
         guard totalBytesExpectedToWrite > 0 else { return }
         let taskID = downloadTask.taskIdentifier
         let progress = min(1, max(0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
@@ -146,16 +186,19 @@ final class NeteaseDownloadTransport: NSObject, URLSessionDownloadDelegate, @unc
             progressByTaskID[taskID] = ProgressThrottle(id: parsed, lastPercent: percent)
         }
         progressLock.unlock()
-        DispatchQueue.main.async { [weak self] in self?.onEvent?(.progress(resolvedID, progress)) }
+        DispatchQueue.main.async { [weak self] in self?.emitEvent(.progress(resolvedID, progress)) }
     }
 
     nonisolated func urlSession(_ session: URLSession, taskIsWaitingForConnectivity task: URLSessionTask) {
         guard let id = task.taskDescription.flatMap(UUID.init(uuidString:)) else { return }
-        DispatchQueue.main.async { [weak self] in self?.onEvent?(.waiting(id)) }
+        DispatchQueue.main.async { [weak self] in self?.emitEvent(.waiting(id)) }
     }
 
-    nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                               didFinishDownloadingTo location: URL) {
+    nonisolated func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
         guard let id = downloadTask.taskDescription.flatMap(UUID.init(uuidString:)) else { return }
         do {
             guard let response = downloadTask.response as? HTTPURLResponse,
@@ -170,8 +213,13 @@ final class NeteaseDownloadTransport: NSObject, URLSessionDownloadDelegate, @unc
         }
     }
 
-    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        let id = task.taskDescription.flatMap(UUID.init(uuidString:)), taskID = task.taskIdentifier
+    nonisolated func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didCompleteWithError error: (any Error)?
+    ) {
+        let id = task.taskDescription.flatMap(UUID.init(uuidString:))
+        let taskID = task.taskIdentifier
         progressLock.lock()
         progressByTaskID.removeValue(forKey: taskID)
         progressLock.unlock()
@@ -191,12 +239,17 @@ final class NeteaseDownloadTransport: NSObject, URLSessionDownloadDelegate, @unc
         }
     }
 
+    private func emitEvent(_ event: Event) {
+        kmpEventHandler?(event)
+        onEvent?(event)
+    }
+
     func deliver(_ event: Event) {
         switch event {
         case .completed(let id, _), .failed(let id, _, _): deliveredIDs.insert(id)
         default: break
         }
-        onEvent?(event)
+        emitEvent(event)
     }
 
     nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
@@ -220,6 +273,53 @@ final class NeteaseDownloadTransport: NSObject, URLSessionDownloadDelegate, @unc
         return {
             await finish?(ids)
             for completion in completions { completion() }
+        }
+    }
+}
+
+private final class KMPDownloadTransportAdapter: NSObject, DownloadTransport, @unchecked Sendable {
+    private let transport: NeteaseDownloadTransport
+    private let emitter: AppleDownloadEventEmitter
+
+    init(transport: NeteaseDownloadTransport, emitter: AppleDownloadEventEmitter) {
+        self.transport = transport
+        self.emitter = emitter
+    }
+
+    var events: SkieSwiftFlow<any DownloadTransportEvent> {
+        emitter.events
+    }
+
+    func __activeTransferPolicies() async throws -> [String: Any] {
+        let policies = await transport.activeTransferPolicies()
+        var mapped: [String: Any] = Dictionary(minimumCapacity: policies.count)
+        for (id, value) in policies {
+            mapped[id.uuidString] = value.map { NSNumber(value: $0) as Any } ?? NSNull()
+        }
+        return mapped
+    }
+
+    func __startDownload(jobId: String, url: String, allowsCellular: Bool) async throws {
+        guard let id = UUID(uuidString: jobId), let targetURL = URL(string: url) else {
+            throw NeteaseDownloadError.invalidFile
+        }
+        await transport.start(id: id, url: targetURL, allowsCellular: allowsCellular)
+    }
+
+    func __cancel(jobIds: Set<String>) async throws {
+        let ids = Set(jobIds.compactMap(UUID.init(uuidString:)))
+        guard !ids.isEmpty else { return }
+        await transport.cancel(ids: ids)
+    }
+
+    func invalidate() {
+        let transport = self.transport
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { transport.invalidate() }
+        } else {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { transport.invalidate() }
+            }
         }
     }
 }

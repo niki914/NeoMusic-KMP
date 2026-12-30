@@ -1,755 +1,428 @@
 import Foundation
+@preconcurrency import NeoMusicCore
 import Observation
 
 @MainActor @Observable
 final class NeteaseDownloadStore {
     typealias IndexWriter = @Sendable (Data, URL) async throws -> Void
     typealias Processor = @Sendable (URL, String, DownloadedAudioTags.Metadata, URL) async throws -> URL
-    var states: [Int64: NeteaseDownloadState] = [:]
-    @ObservationIgnored private var recordSongIDsByPath: [String: Int64]?
-    var records: [Int64: NeteaseDownloadRecord] = [:] {
-        didSet { recordSongIDsByPath = nil }
-    }
+
     struct DownloadedStorageSummary: Equatable, Sendable {
         var songCount: Int = 0
         var totalBytes: Int64 = 0
     }
 
-    var availableFileIDs: Set<Int64> = []
+    private(set) var states: [Int64: NeteaseDownloadState] = [:]
+    private(set) var records: [Int64: NeteaseDownloadRecord] = [:]
+    private(set) var availableFileIDs: Set<Int64> = []
     private(set) var downloadedStorage = DownloadedStorageSummary()
-    var collections: [String: NeteaseDownloadCollection] = [:]
-    var isRestored = false
+    private(set) var collections: [String: NeteaseDownloadCollection] = [:]
+    private(set) var isRestored = false
     private(set) var storageRestoreError: String?
     var error: String?
-    var userID: Int64?
-    @ObservationIgnored let sessionScope = NeteaseSessionScope()
-    var sessionRevision: UUID { sessionScope.revision }
+    private(set) var userID: Int64?
+    private(set) var sessionRevision: UUID = KMPBridge.uuid(fromRevision: 0)
+
     var quality: NeteaseMusicQuality {
-        didSet { defaults.set(quality.rawValue, forKey: AppDefaultsKey.neteaseDownloadQuality) }
-    }
-    var allowsCellular: Bool {
         didSet {
-            defaults.set(allowsCellular, forKey: AppDefaultsKey.neteaseDownloadCellular)
-            guard oldValue != allowsCellular else { return }
-            onChange?()
-            Task { await restartTransfersForNetworkPolicy() }
+            guard !isApplyingKmpState, quality != oldValue else { return }
+            let target = quality.toKmp()
+            let store = kmpStoreBox.value
+            Task { [weak self] in
+                guard self != nil else { return }
+                try? await store.setQuality(newQuality: target)
+            }
         }
     }
-    @ObservationIgnored let artworkSession = URLSession(configuration: NeteaseAccountClient.sessionConfiguration())
+
+    var allowsCellular: Bool {
+        didSet {
+            guard !isApplyingKmpState, allowsCellular != oldValue else { return }
+            let allowed = allowsCellular
+            let store = kmpStoreBox.value
+            Task { [weak self] in
+                guard self != nil else { return }
+                try? await store.setAllowsCellular(allowed: allowed)
+            }
+        }
+    }
+
+    var changingNetwork: Bool {
+        get { kmpStoreBox.value.changingNetwork }
+        set { kmpStoreBox.value.changingNetwork = newValue }
+    }
+
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored var onProgressChanged: ((Int64) -> Void)?
     @ObservationIgnored var onFileCommitted: ((String) -> Void)?
     @ObservationIgnored var onRecordsChanged: (() -> Void)?
-    /// Called with the audio/lyrics file URLs unlinked by `remove(songIDs:)` so playback can drop preloaded nodes.
     @ObservationIgnored var onFilesRemoved: (([URL]) -> Void)?
-    /// Called with removed download records before their provenance entries are cleared so queue and playlist references can remap to online IDs.
     @ObservationIgnored var onRecordsRemoved: (([NeteaseDownloadRecord]) -> Void)?
-    @ObservationIgnored var resumeBackgroundSession: (() async -> Void)?
+    @ObservationIgnored var resumeBackgroundSession: (() async -> Void)? {
+        didSet { syncResumeBackgroundSession() }
+    }
+
     let musicDirectory: URL
     @ObservationIgnored let directory: URL
-    @ObservationIgnored let client: NeteaseMusicClient
-    @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored let transport: NeteaseDownloadTransport
-    @ObservationIgnored private var nonCellularPathUnavailable = false
-    @ObservationIgnored let process: Processor
-    @ObservationIgnored let writeIndex: IndexWriter
-    @ObservationIgnored var committingJobs: Set<UUID> = []
-    @ObservationIgnored var session: NeteaseSavedSession?
-    @ObservationIgnored var jobs: [UUID: NeteaseDownloadJob] = [:]
-    @ObservationIgnored var jobIDsBySong: [Int64: Set<UUID>] = [:]
-    @ObservationIgnored var restoredStagedIDs: Set<UUID> = []
-    @ObservationIgnored var workers: [UUID: Task<Void, Never>] = [:]
-    // Only jobs created in this session have provable owners. Snapshots and UI progress
-    // cannot establish which playlist (if any) requested a restored job.
-    @ObservationIgnored var jobSources: [UUID: Set<String>] = [:]
-    private struct PlanningTask {
-        let id: UUID
-        let task: Task<Void, Error>
-        var removedSongIDs: Set<Int64> = []
-    }
-    @ObservationIgnored private var plans: [String: PlanningTask] = [:]
-    // Another worker can call pump() while a plan is writing its initial snapshot.
-    @ObservationIgnored var unpersistedJobIDs: Set<UUID> = []
-    // A restored task without a verifiable request policy must go through reconciliation.
-    @ObservationIgnored var transferring: [UUID: Bool?] = [:]
-    @ObservationIgnored var eventsBeforeRestore: [NeteaseDownloadTransport.Event] = []
-    @ObservationIgnored var changingSession = false
-    @ObservationIgnored var changingNetwork = false
-    @ObservationIgnored var hasActivated = false
-    @ObservationIgnored var persistenceTask: Task<Void, Error>?
-    @ObservationIgnored private var restoreTask: Task<Void, Never>?
+    @ObservationIgnored let defaults: UserDefaults
+    @ObservationIgnored let kmpStoreBox: SendableBox<NeoMusicCore.NeteaseDownloadStore>
+    @ObservationIgnored private let ownedRuntimeBox: SendableBox<NeoMusicAppleRuntime>?
+    @ObservationIgnored private var isApplyingKmpState = false
+    @ObservationIgnored private var stateTask: Task<Void, Never>?
+    @ObservationIgnored private var effectsTask: Task<Void, Never>?
 
-    struct Snapshot: Codable, Sendable {
-        var records: [NeteaseDownloadRecord]
-        var collections: [NeteaseDownloadCollection]
-        var jobs: [NeteaseDownloadJob]
-    }
-
-    init(client: NeteaseMusicClient = NeteaseMusicClient(),
-         directory: URL = AppStoragePaths.neteaseDownloads,
-         musicDirectory: URL = AppStoragePaths.music,
-         defaults: UserDefaults = .standard, transport: NeteaseDownloadTransport? = nil,
-         process: @escaping Processor = NeteaseDownloadStore.prepare,
-         writeIndex: @escaping IndexWriter = NeteaseDownloadStore.writeIndexFile) {
-        self.client = client; self.directory = directory; self.musicDirectory = musicDirectory; self.defaults = defaults
-        self.quality = defaults.string(forKey: AppDefaultsKey.neteaseDownloadQuality).flatMap(NeteaseMusicQuality.init(rawValue:)) ?? .lossless
-        self.allowsCellular = defaults.object(forKey: AppDefaultsKey.neteaseDownloadCellular) as? Bool ?? true
-        self.transport = transport ?? NeteaseDownloadTransport(spool: directory.appending(path: "Transfers"))
-        self.process = process; self.writeIndex = writeIndex
-        self.transport.onEvent = { [weak self] in self?.receive($0) }
+    internal init(
+        kmpRuntime: NeoMusicAppleRuntime,
+        transport: NeteaseDownloadTransport,
+        defaults: UserDefaults = .standard,
+        musicDirectory: URL
+    ) {
+        self.kmpStoreBox = SendableBox(kmpRuntime.downloadStore)
+        self.ownedRuntimeBox = nil
+        self.transport = transport
+        self.defaults = defaults
+        self.directory = URL(fileURLWithPath: kmpRuntime.paths.downloadsDir, isDirectory: true)
+        self.musicDirectory = musicDirectory
+        let initial = kmpRuntime.downloadStore.state.value
+        self.quality = NeteaseMusicQuality(kmp: initial.quality)
+        self.allowsCellular = initial.allowsCellular
         self.transport.onFinishedEvents = { [weak self] ids in
             await self?.finishBackgroundDelivery(ids)
         }
+        startObserving()
     }
 
-    func updateNonCellularPath(unavailable: Bool) {
-        guard nonCellularPathUnavailable != unavailable else { return }
-        nonCellularPathUnavailable = unavailable
-        if !allowsCellular { onChange?() }
+    private init(
+        ownedRuntime: NeoMusicAppleRuntime,
+        transport: NeteaseDownloadTransport,
+        defaults: UserDefaults,
+        directory: URL,
+        musicDirectory: URL
+    ) {
+        self.kmpStoreBox = SendableBox(ownedRuntime.downloadStore)
+        self.ownedRuntimeBox = SendableBox(ownedRuntime)
+        self.transport = transport
+        self.defaults = defaults
+        self.directory = directory
+        self.musicDirectory = musicDirectory
+        let initial = ownedRuntime.downloadStore.state.value
+        self.quality = NeteaseMusicQuality(kmp: initial.quality)
+        self.allowsCellular = initial.allowsCellular
+        self.transport.onFinishedEvents = { [weak self] ids in
+            await self?.finishBackgroundDelivery(ids)
+        }
+        startObserving()
     }
 
-    func presentationState(_ state: NeteaseDownloadState) -> NeteaseDownloadState {
-        guard !allowsCellular, nonCellularPathUnavailable else { return state }
-        switch state {
-        case .queued, .downloading: return .waiting
-        default: return state
+    convenience init(
+        client: NeteaseMusicClient = NeteaseMusicClient(),
+        directory: URL = URL(
+            fileURLWithPath: NeoMusicApplePaths.companion.defaultSandbox().downloadsDir,
+            isDirectory: true
+        ),
+        musicDirectory: URL = AppStoragePaths.music,
+        defaults: UserDefaults = .standard,
+        transport: NeteaseDownloadTransport? = nil,
+        process: @escaping Processor = NeteaseDownloadStore.prepare,
+        writeIndex: @escaping IndexWriter = NeteaseDownloadStore.writeIndexFile
+    ) {
+        let resolvedTransport = transport ?? NeteaseDownloadTransport(spool: directory.appending(path: "Transfers"))
+        let rootDir = directory.deletingLastPathComponent()
+        let paths = NeoMusicApplePaths(
+            rootDir: rootDir.path,
+            cachesDir: rootDir.appendingPathComponent("caches", isDirectory: true).path,
+            musicDir: musicDirectory.path,
+            databasePath: rootDir.appendingPathComponent("neomusic-feature.db").path,
+            downloadsDir: directory.path,
+            playbackReportsDir: rootDir.appendingPathComponent("NeteasePlaybackReports", isDirectory: true).path,
+            dailyHistoryDir: rootDir.appendingPathComponent("NeteaseHome/DailyHistory", isDirectory: true).path,
+            avatarDir: rootDir.appendingPathComponent("NeteaseAvatar", isDirectory: true).path,
+            audioCacheDir: rootDir.appendingPathComponent("caches/OnlineAudioCache", isDirectory: true).path,
+            amllLyricsDir: rootDir.appendingPathComponent("caches/AMLLLyrics", isDirectory: true).path
+        )
+        let runtime = NeoMusicAppleRuntime.companion.create(
+            paths: paths,
+            credentialStore: NoOpDownloadCredentialStore(),
+            artworkCache: nil,
+            networkPathMonitor: nil,
+            downloadTransport: resolvedTransport.makeKmpDownloadTransport(),
+            audioPostProcessor: Self.makeKmpAudioPostProcessor(processor: process, downloadsDirectory: directory),
+            artworkFetcher: Self.makeKmpArtworkFetcher(),
+            avatarLoader: nil,
+            startupAvatar: nil,
+            sessionConfiguration: nil,
+            deviceId: nil,
+            keyValueStore: UserDefaultsKeyValueStoreAdapter(defaults: defaults),
+            clock: SystemFeatureClock.shared,
+            networkTypeDebounceMs: 3000
+        )
+        self.init(
+            ownedRuntime: runtime,
+            transport: resolvedTransport,
+            defaults: defaults,
+            directory: directory,
+            musicDirectory: musicDirectory
+        )
+    }
+
+    deinit {
+        stateTask?.cancel()
+        effectsTask?.cancel()
+        ownedRuntimeBox?.value.close()
+    }
+
+    private func startObserving() {
+        let store = kmpStoreBox.value
+        applyState(store.state.value, notifyChange: false)
+        stateTask = Task { [weak self] in
+            for await state in store.state {
+                guard !Task.isCancelled, let self else { break }
+                self.applyState(state, notifyChange: true)
+            }
+        }
+        effectsTask = Task { [weak self] in
+            for await effect in store.effects {
+                guard !Task.isCancelled, let self else { break }
+                self.handleEffect(effect)
+            }
         }
     }
 
-    nonisolated private static func prepare(_ source: URL, _ type: String, _ tags: DownloadedAudioTags.Metadata,
-                                           _ staging: URL) async throws -> URL {
-        let file = try await NeteaseDownloadedAudio.prepare(source, declaredType: type, staging: staging)
-        do {
-            try await DownloadedAudioTags.write(tags, to: file)
-            try Task.checkCancellation()
-            return file
-        } catch { try? FileManager.default.removeItem(at: file); throw error }
-    }
+    private func applyState(_ state: DownloadStoreState, notifyChange: Bool) {
+        isApplyingKmpState = true
+        defer { isApplyingKmpState = false }
 
-    @concurrent private static func readSnapshot(from directory: URL) async throws -> Snapshot? {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return try AtomicJSONStore.read(Snapshot.self, from: directory.appending(path: "index.json"))
-    }
-
-    func restore() async {
-        if let restoreTask { await restoreTask.value; return }
-        guard !isRestored else { return }
-        let task = Task { [weak self] in
-            guard let self else { return }
-            await self.performRestore()
+        var nextStates: [Int64: NeteaseDownloadState] = Dictionary(minimumCapacity: state.states.count)
+        for (id, value) in state.states {
+            nextStates[id.int64Value] = NeteaseDownloadState(kmp: value)
         }
-        restoreTask = task
-        await task.value
-        restoreTask = nil
-    }
+        var nextRecords: [Int64: NeteaseDownloadRecord] = Dictionary(minimumCapacity: state.records.count)
+        for (id, value) in state.records {
+            nextRecords[id.int64Value] = NeteaseDownloadRecord(kmp: value)
+        }
+        var nextCollections: [String: NeteaseDownloadCollection] = Dictionary(minimumCapacity: state.collections.count)
+        for (key, value) in state.collections {
+            nextCollections[key] = NeteaseDownloadCollection(kmp: value)
+        }
 
-    private func performRestore() async {
-        do {
-            let snapshot = try await Self.readSnapshot(from: directory)
-            if let snapshot {
-                records = Dictionary(snapshot.records.map { ($0.songID, $0) }, uniquingKeysWith: { _, last in last })
-                collections = Dictionary(snapshot.collections.map { ($0.key, $0) }, uniquingKeysWith: { _, last in last })
-                for job in snapshot.jobs { updateJob(job.id, to: job) }
-            }
-            transferring = await transport.activeTransferPolicies()
-            for job in jobs.values {
-                if job.cancelled { continue }
-                states[job.metadata.song.id] = job.error.map(NeteaseDownloadState.failed) ?? .queued
-                if let persisted = job.sources {
-                    jobSources[job.id] = persisted
-                } else if job.isSongSelection == true {
-                    jobSources[job.id] = [Self.selectionSourceKey]
-                } else {
-                    let inferred = Set(collections.values.compactMap { collection in
-                        collection.ownerID == job.ownerID && collection.orderedSongIDs.contains(job.metadata.song.id)
-                            ? collection.key : nil
-                    })
-                    if !inferred.isEmpty { jobSources[job.id] = inferred }
-                }
-            }
-            let available = await Self.availableSongIDs(records: records, musicDirectory: musicDirectory)
-            availableFileIDs = available
-            for id in available { states[id] = .downloaded }
-            for id in jobs.keys where transferring[id] == nil {
-                let filename = Self.transferFilename(id)
-                if Self.isDirectory(transport.spool), Self.isRegularFile(transferFile(id)) {
-                    jobs[id]?.stagedFilename = filename
-                }
-                if jobs[id]?.stagedFilename != nil { restoredStagedIDs.insert(id) }
-            }
-            if snapshot != nil {
-                recoverStaging(keeping: Set(jobs.keys).union(transferring.keys))
-            }
-            if error == storageRestoreError { error = nil }
-            storageRestoreError = nil
-            isRestored = true
-            let buffered = eventsBeforeRestore; eventsBeforeRestore = []
-            for event in buffered { receive(event) }
-            onRecordsChanged?(); onChange?()
-        } catch {
-            _ = await transport.activeTransferPolicies()
-            AppLogger.failure(AppLogger.download, "download.index.restore", error: error)
-            let message = "读取下载记录失败：\(error.localizedDescription)"
-            storageRestoreError = message
-            self.error = message
+        states = nextStates
+        records = nextRecords
+        availableFileIDs = Set(state.availableFileIds.map(\.int64Value))
+        downloadedStorage = DownloadedStorageSummary(
+            songCount: Int(state.downloadedStorage.trackCount),
+            totalBytes: state.downloadedStorage.totalBytes
+        )
+        collections = nextCollections
+        isRestored = state.isRestored
+        storageRestoreError = state.storageRestoreError
+        error = state.error
+        userID = state.userId?.int64Value
+        sessionRevision = KMPBridge.uuid(fromRevision: state.sessionRevision)
+        quality = NeteaseMusicQuality(kmp: state.quality)
+        allowsCellular = state.allowsCellular
+
+        if notifyChange {
             onChange?()
         }
     }
 
+    private func handleEffect(_ effect: any DownloadEffect) {
+        switch onEnum(of: effect) {
+        case .recordsRemoved(let event):
+            let mapped = event.records.map(NeteaseDownloadRecord.init(kmp:))
+            if !mapped.isEmpty {
+                onRecordsRemoved?(mapped)
+            }
+        case .filesRemoved(let event):
+            let urls = event.paths.map { URL(fileURLWithPath: $0) }
+            if !urls.isEmpty {
+                onFilesRemoved?(urls)
+                NotificationCenter.default.post(name: .neomusicLocalAudioFilesInvalidated, object: urls)
+            }
+        case .fileCommitted(let event):
+            if let onFileCommitted {
+                onFileCommitted(event.relativePath)
+            } else {
+                onRecordsChanged?()
+            }
+        case .recordsChanged:
+            onRecordsChanged?()
+        case .progressChanged(let event):
+            if let onProgressChanged {
+                onProgressChanged(event.trackId)
+            } else {
+                onChange?()
+            }
+        case .errorOccurred(let event):
+            error = event.message
+        }
+    }
+
+    func updateNonCellularPath(unavailable: Bool) {
+        kmpStoreBox.value.updateNonCellularPath(unavailable: unavailable)
+    }
+
+    func presentationState(_ state: NeteaseDownloadState) -> NeteaseDownloadState {
+        NeteaseDownloadState(kmp: kmpStoreBox.value.state.value.presentationState(state: state.toKmp()))
+    }
+
+    func restore() async {
+        try? await kmpStoreBox.value.restore()
+    }
+
     func activate(_ saved: NeteaseSavedSession?) async {
-        await restore()
-        guard isRestored, !Task.isCancelled else { return }
-        let sameIdentity = userID == saved?.profile.userID && session?.credential == saved?.credential
-        if hasActivated, !changingSession, sameIdentity {
-            session = saved
-            await restartTransfersForNetworkPolicy()
-            return
-        }
-        changingSession = true
-        let revision = sessionScope.advance()
-        session = saved; userID = saved?.profile.userID
-        let obsolete = Set(jobs.values.filter {
-            $0.cancelled || $0.ownerID != saved?.profile.userID || (hasActivated && !sameIdentity)
-        }.map(\.id))
-        for id in obsolete { jobs[id]?.cancelled = true }
-        let transfers = obsolete.union(transferring.keys.filter { jobs[$0] == nil })
-        let drain = sessionScope.cancelAndDrain { await self.transport.cancel(ids: transfers) }
-        await drain.value
-        guard sessionRevision == revision else { return }
-        plans = [:]; workers = [:]
-        for id in transfers { transferring.removeValue(forKey: id) }
-        for id in obsolete {
-            guard let job = jobs[id] else { continue }
-            cleanupTransfer(job)
-            if !availableFileIDs.contains(job.metadata.song.id) { states.removeValue(forKey: job.metadata.song.id) }
-            updateJob(id, to: nil)
-        }
-        jobSources = jobSources.filter { jobs[$0.key] != nil }
-        hasActivated = true; changingSession = false
-        do { try await persist() }
-        catch { if sessionRevision == revision { self.error = error.localizedDescription } }
-        guard sessionRevision == revision else { return }
-        onChange?()
-        await restartTransfersForNetworkPolicy()
+        try? await kmpStoreBox.value.activate(session: saved?.toKmp(), refresh: false)
     }
 
     func enqueue(songIDs: [Int64], localPlaylistID: String? = nil) async throws {
-        let ids = Array(Set(songIDs)).sorted()
-        if ids.count == 1, let songID = ids.first {
-            AppLogger.download.notice("action.download.enqueue kind=song song_id=\(songID)")
-        } else {
-            AppLogger.download.notice("action.download.enqueue kind=songs count=\(ids.count)")
+        do {
+            try await kmpStoreBox.value.enqueueTracks(
+                trackIds: songIDs.map { KotlinLong(value: $0) },
+                localPlaylistId: localPlaylistID
+            )
+        } catch {
+            throw KMPBridge.mapDownloadError(error)
         }
-        try await plan(key: Self.songPlanKey(ids, localPlaylistID: localPlaylistID), isSongSelection: localPlaylistID == nil) { saved in
-            let values = try await self.downloadSongs(ids: ids, credential: saved.credential)
-            return (values, nil)
-        }
-    }
-
-    nonisolated static let selectionSourceKey = "selection"
-
-    func ownedSources(for songID: Int64) -> Set<String> {
-        guard let ids = jobIDsBySong[songID] else { return [] }
-        var result: Set<String> = []
-        for id in ids {
-            guard let job = jobs[id], !job.cancelled else { continue }
-            if let sources = jobSources[id] {
-                result.formUnion(sources)
-            }
-        }
-        return result
-    }
-
-    func isSongSelection(_ songID: Int64) -> Bool {
-        jobIDsBySong[songID]?.contains { id in
-            guard let job = jobs[id] else { return false }
-            return !job.cancelled && job.isSongSelection == true
-        } == true
-    }
-
-    private static func songPlanKey(_ sortedIDs: [Int64], localPlaylistID: String?) -> String {
-        if let localPlaylistID { return "local:\(localPlaylistID)" }
-        return "songs:" + sortedIDs.map(String.init).joined(separator: ",")
     }
 
     func enqueueAlbum(id: Int64) async throws {
-        AppLogger.download.notice("action.download.enqueue kind=album album_id=\(id)")
-        try await plan(key: "album:\(id)") { saved in
-            let detail = try await self.client.albumDetail(id: id, credential: saved.credential)
-            var values = try await self.downloadSongs(ids: detail.songs.map(\.id), credential: saved.credential)
-            for index in values.indices {
-                values[index].albumArtist = detail.album.artist
-                if values[index].trackNumber == 0 { values[index].trackNumber = index + 1 }
-            }
-            return (values, .init(kind: .album, id: id, ownerID: saved.profile.userID,
-                                 title: detail.album.title, artist: detail.album.artist, orderedSongIDs: detail.songs.map(\.id)))
+        do {
+            try await kmpStoreBox.value.enqueueAlbum(albumId: id)
+        } catch {
+            throw KMPBridge.mapDownloadError(error)
         }
     }
 
     func enqueuePlaylist(id: Int64) async throws {
-        AppLogger.download.notice("action.download.enqueue kind=playlist playlist_id=\(id)")
-        try await plan(key: "playlist:\(id)") { saved in
-            let detail = try await self.client.detail(id: id, credential: saved.credential, trackLimit: 0)
-            let values = try await self.downloadSongs(ids: detail.orderedTrackIDs, credential: saved.credential)
-            return (values, .init(kind: .playlist, id: id, ownerID: saved.profile.userID,
-                                 title: detail.playlist.title, artist: detail.playlist.creator, orderedSongIDs: detail.orderedTrackIDs))
+        do {
+            try await kmpStoreBox.value.enqueuePlaylist(playlistId: id)
+        } catch {
+            throw KMPBridge.mapDownloadError(error)
         }
     }
 
-    private func downloadSongs(ids: [Int64], credential: NeteaseCredential) async throws -> [NeteaseDownloadSong] {
-        try await client.downloadSongs(ids: ids, credential: credential,
-            onAuthenticationRequired: sessionScope.authenticationHandler(signedIn: true))
+    func ownedSources(for songID: Int64) -> Set<String> {
+        kmpStoreBox.value.ownedSources(trackId: songID)
     }
 
-    private func plan(key: String, isSongSelection: Bool = false, build: @escaping @MainActor (NeteaseSavedSession) async throws -> ([NeteaseDownloadSong], NeteaseDownloadCollection?)) async throws {
-        try Task.checkCancellation()
-        if let plan = plans[key] { return try await plan.task.value }
-        guard let saved = session, !changingSession else { throw NeteaseAccountError.authenticationRequired }
-        let revision = sessionRevision, selectedQuality = quality, planID = UUID()
-        let task = sessionScope.throwingTask { [weak self] in
-            guard let self else { return }
-            let (songs, collection): ([NeteaseDownloadSong], NeteaseDownloadCollection?)
-            do {
-                (songs, collection) = try await build(saved)
-            } catch {
-                AppLogger.failure(AppLogger.download, "download.plan.prepare", error: error)
-                self.sessionScope.report(error, revision: revision, signedIn: true)
-                throw error
-            }
-            try Task.checkCancellation()
-            guard self.sessionRevision == revision else { throw NeteaseDownloadError.accountChanged }
-            guard !songs.isEmpty else { throw NeteaseDownloadError.unavailable }
-            var existingRecords: [Int64: NeteaseDownloadRecord] = [:]
-            for song in songs {
-                let id = song.song.id
-                existingRecords[id] = self.records[id]
-            }
-            let checkedFiles = existingRecords.isEmpty ? [] : await Self.availableSongIDs(
-                records: existingRecords, musicDirectory: self.musicDirectory)
-            try Task.checkCancellation()
-            guard self.sessionRevision == revision else { throw NeteaseDownloadError.accountChanged }
-            let oldCollection = collection.flatMap { self.collections[$0.key] }
-            let source = isSongSelection ? Self.selectionSourceKey : key
-            var sharedJobs: [(id: UUID, previousSources: Set<String>?)] = []
-            var adoptedJobs: [UUID] = []
-            var replacedJobs: [(job: NeteaseDownloadJob, sources: Set<String>?)] = []
-            var addedJobs: [Int64: NeteaseDownloadJob] = [:]
-            var songsWithStoppingJobs = Set<Int64>()
-            var oldStates: [Int64: NeteaseDownloadState] = [:]
-            var submittedStates: [Int64: NeteaseDownloadState] = [:]
-            if let collection { self.collections[collection.key] = collection }
-            for metadata in songs {
-                let songID = metadata.song.id
-                let nextState: NeteaseDownloadState
-                let hasFile = self.records[songID] == existingRecords[songID]
-                    ? checkedFiles.contains(songID) : self.availableFileIDs.contains(songID)
-                if hasFile {
-                    nextState = .downloaded
-                } else {
-                    let previousJobs = self.jobIDsBySong[songID, default: []].compactMap { self.jobs[$0] }
-                    if let active = previousJobs.first(where: { !$0.cancelled && $0.error == nil }) {
-                        let previousSources = self.jobSources[active.id]
-                        if self.jobSources[active.id, default: []].insert(source).inserted {
-                            sharedJobs.append((active.id, previousSources))
-                            self.jobs[active.id]?.sources = self.jobSources[active.id]
-                        }
-                        if !isSongSelection, active.isSongSelection == true {
-                            self.jobs[active.id]?.isSongSelection = false
-                            adoptedJobs.append(active.id)
-                        }
-                        continue
-                    }
-                    if previousJobs.contains(where: \.cancelled) { songsWithStoppingJobs.insert(songID) }
-                    var initialSources: Set<String> = [source]
-                    for previous in previousJobs where !previous.cancelled {
-                        let previousSources = self.jobSources[previous.id]
-                        if let previousSources { initialSources.formUnion(previousSources) }
-                        replacedJobs.append((previous, previousSources))
-                        self.updateJob(previous.id, to: nil)
-                    }
-                    let effectiveSongSelection = initialSources == [Self.selectionSourceKey]
-                    let job = NeteaseDownloadJob(id: UUID(), ownerID: saved.profile.userID, metadata: metadata,
-                                                requestedQuality: selectedQuality, isSongSelection: effectiveSongSelection,
-                                                sources: initialSources)
-                    addedJobs[songID] = job
-                    self.updateJob(job.id, to: job)
-                    self.jobSources[job.id] = initialSources
-                    nextState = .queued
-                }
-                if submittedStates[songID] == nil { oldStates[songID] = self.states[songID] }
-                submittedStates[songID] = nextState
-                self.states[songID] = nextState
-            }
-            let newJobIDs = addedJobs.values.map(\.id)
-            self.unpersistedJobIDs.formUnion(newJobIDs)
-            let write = self.enqueuePersistence()
-            do {
-                defer { self.unpersistedJobIDs.subtract(newJobIDs) }
-                try await write.value
-            } catch {
-                for entry in sharedJobs {
-                    self.jobSources[entry.id] = entry.previousSources
-                    self.jobs[entry.id]?.sources = entry.previousSources
-                }
-                for id in adoptedJobs { self.jobs[id]?.isSongSelection = true }
-                var restoredCollection = false
-                if let collection, self.collections[collection.key] == collection {
-                    self.collections[collection.key] = oldCollection
-                    restoredCollection = oldCollection != collection
-                }
-                let rolledBackSongs = Set(addedJobs.compactMap { songID, job -> Int64? in
-                    guard self.jobs[job.id] == job else { return nil }
-                    self.updateJob(job.id, to: nil)
-                    return songID
-                })
-                for entry in replacedJobs where rolledBackSongs.contains(entry.job.metadata.song.id) && self.jobs[entry.job.id] == nil {
-                    self.updateJob(entry.job.id, to: entry.job)
-                    self.jobSources[entry.job.id] = entry.sources
-                }
-                for (id, state) in submittedStates where self.states[id] == state {
-                    guard addedJobs[id] == nil || rolledBackSongs.contains(id) else { continue }
-                    if songsWithStoppingJobs.contains(id), self.jobIDsBySong[id] == nil {
-                        self.states.removeValue(forKey: id)
-                    } else {
-                        self.states[id] = oldStates[id]
-                    }
-                }
-                if self.persistenceTask != write, restoredCollection || !rolledBackSongs.isEmpty || !adoptedJobs.isEmpty || !sharedJobs.isEmpty {
-                    // A newer write may still contain changes from this failed plan.
-                    try? await self.persist()
-                }
-                throw error
-            }
-            for entry in replacedJobs where self.jobs[entry.job.id] == nil { self.cleanupTransfer(entry.job) }
-            try Task.checkCancellation()
-            guard self.sessionRevision == revision else { throw NeteaseDownloadError.accountChanged }
-            for (id, record) in existingRecords where self.records[id] == record {
-                if checkedFiles.contains(id) { self.availableFileIDs.insert(id) }
-                else { self.availableFileIDs.remove(id) }
-            }
-            self.error = nil
-            if let plan = self.plans[key], plan.id == planID {
-                self.plans.removeValue(forKey: key)
-                if !plan.removedSongIDs.isEmpty {
-                    self.applyPlaylistRemovals(key: key, songIDs: plan.removedSongIDs)
-                }
-            }
-            self.onRecordsChanged?(); self.onChange?(); self.pump()
-        }
-        plans[key] = PlanningTask(id: planID, task: task)
-        defer { if plans[key]?.id == planID { plans.removeValue(forKey: key) } }
-        do { try await task.value }
-        catch {
-            if sessionRevision != revision || task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
-                throw CancellationError()
-            }
-            self.error = error.localizedDescription
-            throw error
-        }
-    }
-
-    private func cancelPlan(key: String) async {
-        guard let plan = plans[key] else { return }
-        plan.task.cancel()
-        _ = await plan.task.result
-        if plans[key]?.id == plan.id { plans.removeValue(forKey: key) }
+    func isSongSelection(_ songID: Int64) -> Bool {
+        kmpStoreBox.value.isSongSelection(trackId: songID)
     }
 
     func stopCollection(key: String) async {
-        let revision = sessionRevision
-        await cancelPlan(key: key)
-        guard sessionRevision == revision else { return }
-        await stopOwnedJobs(forSource: key)
+        try? await kmpStoreBox.value.stopCollection(key: key)
     }
 
-    /// 只移除合集记录；已下载的歌曲与歌词文件保留。
     func removeCollection(key: String) async throws {
-        plans[key]?.task.cancel()
-        guard let removed = collections.removeValue(forKey: key) else { return }
-        onRecordsChanged?(); onChange?()
-        do { try await persist() }
-        catch {
-            if collections[key] == nil {
-                collections[key] = removed
-                onRecordsChanged?(); onChange?()
-            }
-            throw error
+        do {
+            try await kmpStoreBox.value.removeCollection(key: key)
+        } catch {
+            throw KMPBridge.mapDownloadError(error)
         }
-        guard collections[key] == nil, removed.ownerID == userID else { return }
-        await applyPlaylistRemovals(key: key, songIDs: Set(removed.orderedSongIDs))?.value
     }
 
-    /// Called only for committed edits. A plan still resolving metadata may submit
-    /// the original track list, so apply its edits before starting any workers.
     func playlistTracksRemoved(key: String, songIDs: Set<Int64>) {
-        guard !changingSession, !songIDs.isEmpty else { return }
-        if plans[key] != nil {
-            plans[key]?.removedSongIDs.formUnion(songIDs)
-            return
-        }
-        applyPlaylistRemovals(key: key, songIDs: songIDs)
-    }
-
-    @discardableResult
-    private func applyPlaylistRemovals(key: String, songIDs: Set<Int64>) -> Task<Void, Never>? {
-        let active = jobSources.compactMap { id, sources -> NeteaseDownloadJob? in
-            guard sources.contains(key), let job = jobs[id], job.ownerID == userID,
-                  !job.cancelled, job.error == nil, !committingJobs.contains(id) else { return nil }
-            return job
-        }
-        guard !active.isEmpty else { return nil }
-        var changed = false
-        var stopping = Set<UUID>()
-        for job in active where songIDs.contains(job.metadata.song.id) {
-            let id = job.id
-            jobSources[id]?.remove(key)
-            jobs[id]?.sources = jobSources[id]
-            changed = true
-            if jobSources[id] == [Self.selectionSourceKey] { jobs[id]?.isSongSelection = true }
-            if jobSources[id]?.isEmpty == true, job.isSongSelection != true,
-               !availableFileIDs.contains(job.metadata.song.id) {
-                stopping.insert(id)
-            }
-        }
-        if let collection = collections[key], collection.ownerID == userID {
-            let remaining = collection.orderedSongIDs.filter { !songIDs.contains($0) }
-            if remaining.count != collection.orderedSongIDs.count {
-                collections[key] = remaining.isEmpty ? nil : NeteaseDownloadCollection(
-                    kind: collection.kind, id: collection.id, ownerID: collection.ownerID,
-                    title: collection.title, artist: collection.artist, orderedSongIDs: remaining)
-                changed = true
-                onRecordsChanged?()
-            }
-        }
-        guard changed else { return nil }
-        // Mark these exact jobs before yielding. A later request may reuse the song ID.
-        let songs = Set(stopping.compactMap { jobs[$0]?.metadata.song.id })
-        cancelJobs(stopping)
-        onChange?()
-        return Task { await finishStopping(stopping, songs: songs) }
+        kmpStoreBox.value.playlistTracksRemoved(key: key, trackIds: Set(songIDs.map { KotlinLong(value: $0) }))
     }
 
     func stopSongSelection(songIDs: [Int64], localPlaylistID: String? = nil) async {
-        let revision = sessionRevision
-        let ids = Array(Set(songIDs)).sorted()
-        let key = Self.songPlanKey(ids, localPlaylistID: localPlaylistID)
-        await cancelPlan(key: key)
-        guard sessionRevision == revision else { return }
-        if localPlaylistID != nil {
-            await stopOwnedJobs(forSource: key)
-        } else {
-            await stop(songIDs: songIDs)
-        }
-    }
-
-    private func stopOwnedJobs(forSource key: String) async {
-        let owned = jobSources.compactMap { id, sources -> NeteaseDownloadJob? in
-            guard sources.contains(key), let job = jobs[id], !job.cancelled else { return nil }
-            return job
-        }
-        var changed = false
-        var stopping = Set<UUID>()
-        for job in owned {
-            let id = job.id
-            jobSources[id]?.remove(key)
-            jobs[id]?.sources = jobSources[id]
-            changed = true
-            if jobSources[id] == [Self.selectionSourceKey] {
-                jobs[id]?.isSongSelection = true
-            }
-            if (jobSources[id]?.isEmpty ?? true), !committingJobs.contains(id) {
-                stopping.insert(id)
-            }
-        }
-        var removedEmptyCollection = false
-        if let collection = collections[key],
-           !collection.orderedSongIDs.contains(where: { availableFileIDs.contains($0) || resource(songID: $0) != nil }) {
-            collections.removeValue(forKey: key)
-            removedEmptyCollection = true
-        }
-        if !stopping.isEmpty {
-            let songs = Set(stopping.compactMap { jobs[$0]?.metadata.song.id })
-            cancelJobs(stopping)
-            if removedEmptyCollection { onRecordsChanged?() }
-            await finishStopping(stopping, songs: songs)
-            return
-        }
-        guard changed || removedEmptyCollection else { return }
-        do { try await persist() } catch { self.error = error.localizedDescription }
-        if removedEmptyCollection { onRecordsChanged?() }
-        onChange?()
+        try? await kmpStoreBox.value.stopTrackSelection(
+            trackIds: songIDs.map { KotlinLong(value: $0) },
+            localPlaylistId: localPlaylistID
+        )
     }
 
     func stop(songIDs: [Int64]) async {
-        let songs = Set(songIDs)
-        let ids = Set(songs.flatMap { jobIDsBySong[$0, default: []] })
-        cancelJobs(ids)
-        await finishStopping(ids, songs: songs)
+        try? await kmpStoreBox.value.stop(trackIds: songIDs.map { KotlinLong(value: $0) })
     }
 
-    private func cancelJobs(_ ids: Set<UUID>) {
-        for id in ids { jobs[id]?.cancelled = true; workers[id]?.cancel() }
-    }
-
-    private func finishStopping(_ ids: Set<UUID>, songs: Set<Int64>) async {
-        await transport.cancel(ids: ids)
-        for id in ids {
-            await workers[id]?.value
-            if let job = jobs[id] { cleanupTransfer(job) }
-            updateJob(id, to: nil)
-        }
-        for id in ids { transferring.removeValue(forKey: id) }
-        for songID in songs where !availableFileIDs.contains(songID) {
-            let hasCurrentJob = jobIDsBySong[songID, default: []].contains { jobs[$0]?.cancelled == false }
-            if !hasCurrentJob { states.removeValue(forKey: songID) }
-        }
-        do { try await persist() } catch { self.error = error.localizedDescription }
-        onChange?(); pump()
-    }
-
-    /// Removes downloaded files and clears their index records after notifying `onRecordsRemoved`
-    /// so library and queue references can remap back to their online identity.
     func remove(songIDs: [Int64]) async throws {
-        AppLogger.download.notice("action.download.remove count=\(songIDs.count)")
-        await stop(songIDs: songIDs)
-        var removedFiles: [URL] = []
-        var removedRecords: [NeteaseDownloadRecord] = []
-        var finalized = false
-        let finalizeRemovals: () -> Void = {
-            guard !finalized else { return }
-            finalized = true
-            let missing = Set(songIDs).filter { self.resource(songID: $0) == nil }
-            for id in missing { self.states.removeValue(forKey: id) }
-            if !self.availableFileIDs.isDisjoint(with: missing) { self.availableFileIDs.subtract(missing) }
-            if !removedRecords.isEmpty {
-                self.onRecordsRemoved?(removedRecords)
-            }
-            if !removedFiles.isEmpty {
-                self.onFilesRemoved?(removedFiles)
-                NotificationCenter.default.post(name: .neomusicLocalAudioFilesInvalidated, object: removedFiles)
-            }
-            self.onRecordsChanged?(); self.onChange?()
+        do {
+            try await kmpStoreBox.value.remove(trackIds: songIDs.map { KotlinLong(value: $0) })
+        } catch {
+            throw KMPBridge.mapDownloadError(error)
         }
-        defer { finalizeRemovals() }
-        for id in Set(songIDs) {
-            guard let record = records[id] else { continue }
-            for path in [record.relativePath, Self.indexedLyricsPath(record)].compactMap({ $0 }) {
-                guard let url = try? ownedFile(path), Self.isRegularFile(url) else { continue }
-                try Self.unlinkFile(url)
-                removedFiles.append(url)
-            }
-            removedRecords.append(record)
-            records.removeValue(forKey: id)
-            states.removeValue(forKey: id)
-        }
-        finalizeRemovals()
-        try await persist()
     }
 
     func invalidate() {
-        artworkSession.invalidateAndCancel()
-        transport.invalidate()
+        stateTask?.cancel()
+        effectsTask?.cancel()
+        kmpStoreBox.value.setResumeBackgroundSessionHandler(handler: nil)
+        kmpStoreBox.value.invalidate()
+        ownedRuntimeBox?.value.close()
+    }
+
+    private func syncResumeBackgroundSession() {
+        if resumeBackgroundSession != nil {
+            kmpStoreBox.value.setResumeBackgroundSessionHandler(
+                handler: ClosureBackgroundSessionResumer(store: self)
+            )
+        } else {
+            kmpStoreBox.value.setResumeBackgroundSessionHandler(handler: nil)
+        }
     }
 
     func isMissingDownloadFile(at path: String) -> Bool {
-        guard path.hasPrefix(Self.downloadPathPrefix) else { return false }
-        guard let url = try? ownedFile(path) else { return true }
-        return !Self.isRegularFile(url)
+        kmpStoreBox.value.isMissingDownloadFile(relativePath: path)
     }
 
     func recordedSongID(at path: String) -> Int64? {
-        let records = records
-        if let recordSongIDsByPath { return recordSongIDsByPath[path] }
-        let index = Dictionary(records.values.lazy.map { ($0.relativePath, $0.songID) },
-                               uniquingKeysWith: { first, _ in first })
-        recordSongIDsByPath = index
-        return index[path]
+        kmpStoreBox.value.recordedSongId(relativePath: path)?.int64Value
     }
 
     func resource(songID: Int64) -> URL? {
-        guard let record = records[songID], let url = try? ownedFile(record.relativePath),
-              Self.isRegularFile(url) else { return nil }
-        return url
+        kmpStoreBox.value.resourcePath(trackId: songID).map { URL(fileURLWithPath: $0) }
+    }
+
+    func lyricsURL(songID: Int64) -> URL? {
+        kmpStoreBox.value.lyricsPath(trackId: songID).map { URL(fileURLWithPath: $0) }
     }
 
     func waitForProcessing() async {
-        while !workers.isEmpty { for task in workers.values { await task.value } }
-        _ = await persistenceTask?.result
-    }
-    func lyricsURL(songID: Int64) -> URL? {
-        guard let record = records[songID], let path = Self.indexedLyricsPath(record),
-              let url = try? ownedFile(path), Self.isRegularFile(url) else { return nil }
-        return url
+        try? await kmpStoreBox.value.waitForProcessing()
     }
 
     func reconcileFiles() async {
-        let snapshot = records
-        let available = await Self.availableSongIDs(records: snapshot, musicDirectory: musicDirectory)
-        guard !Task.isCancelled, records == snapshot else { return }
-        if reconcileFileAvailability(available) { onRecordsChanged?() }
+        try? await kmpStoreBox.value.reconcileFiles()
     }
 
     @discardableResult
     func reconcileFileAvailability(_ availableSongIDs: Set<Int64>) -> Bool {
-        let checked = availableSongIDs.filter {
-            records[$0] != nil && (states[$0] != .processing || availableFileIDs.contains($0))
-        }
-        let availabilityChanged = availableFileIDs != checked
-        if availabilityChanged { availableFileIDs = checked }
-        let missing = records.keys.filter { states[$0] == .downloaded && !checked.contains($0) }
-        let returned = checked.filter { states[$0] == nil }
-        guard availabilityChanged || !missing.isEmpty || !returned.isEmpty else { return false }
-        for id in missing { states.removeValue(forKey: id) }
-        for id in returned { states[id] = .downloaded }
-        onChange?()
-        return true
+        kmpStoreBox.value.reconcileFileAvailability(
+            availableIds: Set(availableSongIDs.map { KotlinLong(value: $0) })
+        )
     }
 
     func refreshDownloadedStorage() async {
-        await restore()
-        guard !Task.isCancelled else { return }
-        let snapshot = records
-        let summary = await Self.measureDownloadedStorage(records: snapshot, musicDirectory: musicDirectory)
-        guard !Task.isCancelled else { return }
-        downloadedStorage = summary
+        try? await kmpStoreBox.value.refreshDownloadedStorage()
     }
 
-    @concurrent private static func measureDownloadedStorage(records: [Int64: NeteaseDownloadRecord],
-                                                             musicDirectory: URL) async -> DownloadedStorageSummary {
-        let root = musicDirectory.standardizedFileURL
-        var songCount = 0
-        var totalBytes: Int64 = 0
-        for record in records.values {
-            if Task.isCancelled { return DownloadedStorageSummary() }
-            guard let audioURL = try? ownedFile(record.relativePath, root: root),
-                  Self.isRegularFile(audioURL) else { continue }
-            songCount += 1
-            if let values = try? audioURL.resourceValues(forKeys: [.fileSizeKey]),
-               let size = values.fileSize {
-                totalBytes += Int64(size)
-            }
-            if let lyricPath = Self.indexedLyricsPath(record),
-               let lyricURL = try? ownedFile(lyricPath, root: root),
-               Self.isRegularFile(lyricURL),
-               let values = try? lyricURL.resourceValues(forKeys: [.fileSizeKey]),
-               let size = values.fileSize {
-                totalBytes += Int64(size)
-            }
-        }
-        return DownloadedStorageSummary(songCount: songCount, totalBytes: totalBytes)
+    func finishBackgroundDelivery(_ deliveredIDs: Set<UUID>) async {
+        let stringIDs = Set(deliveredIDs.map(\.uuidString))
+        try? await kmpStoreBox.value.finishBackgroundDelivery(deliveredIds: stringIDs)
+    }
+}
+
+private final class NoOpDownloadCredentialStore: NSObject, CredentialStore, @unchecked Sendable {
+    func __read() async throws -> SavedSession? { nil }
+    func __save(session: SavedSession) async throws {}
+    func __delete() async throws {}
+}
+
+private final class ClosureBackgroundSessionResumer: NSObject, BackgroundSessionResumer, @unchecked Sendable {
+    private weak var store: NeteaseDownloadStore?
+
+    init(store: NeteaseDownloadStore) {
+        self.store = store
     }
 
-    @concurrent private static func availableSongIDs(records: [Int64: NeteaseDownloadRecord],
-                                                     musicDirectory: URL) async -> Set<Int64> {
-        let root = musicDirectory.standardizedFileURL
-        var available = Set<Int64>()
-        for record in records.values {
-            if Task.isCancelled { return [] }
-            if let url = try? ownedFile(record.relativePath, root: root),
-               Self.isRegularFile(url) {
-                available.insert(record.songID)
-            }
-        }
-        return available
+    func __resume() async throws {
+        await invokeOnMainActor()
+    }
+
+    @MainActor
+    private func invokeOnMainActor() async {
+        await store?.resumeBackgroundSession?()
     }
 }

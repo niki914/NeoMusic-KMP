@@ -9,7 +9,7 @@ COMMON_IMPORTS = {"SwiftUI", "UIKit", "AVKit", "PhotosUI", "UniformTypeIdentifie
                   "AVFoundation", "MediaPlayer", "Observation", "ImageIO", "CryptoKit"}
 PLAYER_IMPORTS = {"Nuke", "CoreImage", "CoreGraphics", "MetalKit"}
 SOURCE_EXTENSIONS = {".swift", ".metal", ".m", ".mm", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".s"}
-NETEASE_IMPORTS = {"Foundation", "Observation", "CryptoKit", "CommonCrypto", "Security"}
+NETEASE_IMPORTS = {"Foundation", "Observation", "CryptoKit", "CommonCrypto", "Security", "NeoMusicCore"}
 SWIFT_IMPORT = re.compile(r"(?:^|;)\s*(?:@\w+(?:\([^\n]*?\))?\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?"
                           r"import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(\w+)",
                           re.MULTILINE)
@@ -65,6 +65,10 @@ def check_source(relative: Path, text: str) -> list[str]:
         allowed |= relative == Path("NeoMusic/Core/Playback/StreamingPlaybackDeck.swift") and module == "FFmpegAudio"
         allowed |= relative == Path("NeoMusic/Core/PerformanceDiagnostics.swift") and module in {"os", "OSLog"}
         allowed |= relative == Path("NeoMusic/Core/LocalMusic/DownloadedAudioTags.swift") and module == "AudioTagBridge"
+        allowed |= relative in {
+            Path("NeoMusic/Core/Lyrics/LyricsDocument.swift"),
+            Path("NeoMusic/Core/Lyrics/LyricsTTMLParser.swift"),
+        } and module == "NeoMusicCore"
         allowed |= (app or player) and module in {"FrontAM", "FrontAMPlayer", "FrontAMCore"}
         allowed |= player and module == "FrontAMPopup"
         allowed |= (app or feature) and module == "FrontAMNavigation"

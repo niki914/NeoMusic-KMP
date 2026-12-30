@@ -1,49 +1,29 @@
 import Foundation
+@preconcurrency import NeoMusicCore
 
 extension NeteaseMusicStore {
     func applyMonitoredNetworkPath(isOffline offline: Bool, isCellular cellular: Bool?) {
-        updateOfflineStatus(offline)
-        guard !offline, let cellular else {
-            pendingNetworkTypeTask?.cancel()
-            pendingNetworkTypeTask = nil
-            pendingNetworkIsCellular = nil
-            return
+        if let controller = kmpRuntime.networkPathController {
+            let effectiveCellular = cellular ?? isCellular
+            controller.updateNetworkPath(
+                isOffline: offline,
+                isCellular: effectiveCellular,
+                isNonCellularUnavailable: offline || effectiveCellular
+            )
         }
-        isImmediateCellular = cellular
-        if !hasResolvedInitialNetworkType {
-            updateNetworkType(isCellular: cellular)
-            return
-        }
-        if cellular == isCellular {
-            pendingNetworkTypeTask?.cancel()
-            pendingNetworkTypeTask = nil
-            pendingNetworkIsCellular = nil
-            return
-        }
-        if pendingNetworkIsCellular == cellular, pendingNetworkTypeTask != nil { return }
-        pendingNetworkTypeTask?.cancel()
-        pendingNetworkIsCellular = cellular
-        guard networkTypeDebounce > .zero else {
-            updateNetworkType(isCellular: cellular)
-            return
-        }
-        let delay = networkTypeDebounce
-        pendingNetworkTypeTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: delay)
-            } catch {
-                return
-            }
-            guard !Task.isCancelled, let self,
-                  !self.isOffline,
-                  self.pendingNetworkIsCellular == cellular else { return }
-            self.updateNetworkType(isCellular: cellular)
-        }
+        kmpStore.applyMonitoredNetworkPath(
+            isOffline: offline,
+            isCellular: cellular.map { KotlinBoolean(value: $0) }
+        )
     }
 
     func stream(songID: Int64) async throws -> NeteaseMusicStream {
-        let quality = playbackQuality
-        return try await run { [client] in try await client.stream(id: songID, quality: quality, credential: $0) }
+        do {
+            let result = try await kmpStore.stream(trackId: songID)
+            return NeteaseMusicStream(kmp: result)
+        } catch {
+            throw KMPBridge.mapMusicError(error)
+        }
     }
 
     func cachedStreamURL(owner: Int64, songID: Int64, stream: NeteaseMusicStream) -> URL? {
@@ -51,35 +31,62 @@ extension NeteaseMusicStore {
     }
 
     func streamCacheConfiguration(owner: Int64, songID: Int64, stream: NeteaseMusicStream) -> OnlineStreamCachePlan {
-        streamCache.makeStreamCacheConfiguration(owner: owner, songID: songID, stream: stream, isCellular: isImmediateCellular)
+        streamCache.makeStreamCacheConfiguration(
+            owner: owner,
+            songID: songID,
+            stream: stream,
+            isCellular: isImmediateCellular
+        )
     }
 
     func autoMixSource(owner: Int64, songID: Int64, stream: NeteaseMusicStream) -> AutoMixRemoteSource? {
         guard NeteaseAutoMixFiles.supports(stream) else { return nil }
-        let revision = generation
+        let revision = sessionRevision
         let access = autoMixFiles.sessionAccess
         return AutoMixRemoteSource(version: stream.contentVersion) { [weak self] gate in
             guard let self else { throw CancellationError() }
-            return try await self.acquireAutoMixFile(owner: owner, songID: songID, stream: stream,
-                                                     revision: revision, access: access, gate: gate)
+            return try await self.acquireAutoMixFile(
+                owner: owner,
+                songID: songID,
+                stream: stream,
+                revision: revision,
+                access: access,
+                gate: gate
+            )
         }
     }
 
-    private func acquireAutoMixFile(owner: Int64, songID: Int64, stream: NeteaseMusicStream, revision: UUID,
-                                    access: AutoMixFileAccess, gate: AutoMixTransferGate) async throws -> AutoMixFileLease {
-        guard userID == owner, sessionScope.isCurrent(revision) else { throw CancellationError() }
-        return try await run { [self] credential in
-            do {
-                return try await autoMixFiles.acquire(owner: owner, songID: songID, stream: stream,
-                                                      access: access, gate: gate)
-            } catch let error where Self.isExpiredAutoMixURL(error) {
-                guard let version = stream.contentVersion, await gate.isAllowed,
-                      sessionScope.isCurrent(revision), !Task.isCancelled else { throw error }
-                let renewed = try await client.stream(id: songID, quality: stream.quality, credential: credential)
-                guard renewed.contentVersion == version, sessionScope.isCurrent(revision) else { throw error }
-                return try await autoMixFiles.acquire(owner: owner, songID: songID, stream: renewed,
-                                                      access: access, gate: gate)
-            }
+    private func acquireAutoMixFile(
+        owner: Int64,
+        songID: Int64,
+        stream: NeteaseMusicStream,
+        revision: UUID,
+        access: AutoMixFileAccess,
+        gate: AutoMixTransferGate
+    ) async throws -> AutoMixFileLease {
+        guard userID == owner, sessionRevision == revision else { throw CancellationError() }
+        do {
+            return try await autoMixFiles.acquire(
+                owner: owner,
+                songID: songID,
+                stream: stream,
+                access: access,
+                gate: gate
+            )
+        } catch let error where Self.isExpiredAutoMixURL(error) {
+            guard let version = stream.contentVersion,
+                  await gate.isAllowed,
+                  sessionRevision == revision,
+                  !Task.isCancelled else { throw error }
+            let renewed = try await self.stream(songID: songID)
+            guard renewed.contentVersion == version, sessionRevision == revision else { throw error }
+            return try await autoMixFiles.acquire(
+                owner: owner,
+                songID: songID,
+                stream: renewed,
+                access: access,
+                gate: gate
+            )
         }
     }
 
@@ -89,196 +96,124 @@ extension NeteaseMusicStore {
     }
 
     func lyrics(songID: Int64) async throws -> NeteaseMusicLyrics {
-        try Task.checkCancellation()
-        guard let userID else { throw NeteaseAccountError.authenticationRequired }
-        if let cached = lyricCache[songID] { return cached }
-        let offline = isOffline
-        let scope = String(userID), key = "lyrics:\(songID)"
-        let (lyrics, needsSave) = try await run { [pages, client] credential in
-            let cached = try? await pages.load(NeteaseMusicLyrics.self, scope: scope, key: key)
-            try Task.checkCancellation()
-            let hasCurrentTiming = cached?.timingVersion == NeteaseMusicLyrics.currentTimingVersion
-                || (cached?.timingChecked == true && cached?.original.contains("<") == true)
-            if let cached, offline || hasCurrentTiming { return (cached, false) }
-            do {
-                let fresh = try await client.lyrics(id: songID, credential: credential)
-                if fresh.original.isEmpty, let cached { return (cached, false) }
-                return (fresh, true)
-            } catch NeteaseAccountError.authenticationRequired {
-                throw NeteaseAccountError.authenticationRequired
-            } catch {
-                try Task.checkCancellation()
-                guard let cached else { throw error }
-                return (cached, false)
-            }
+        do {
+            let result = try await kmpStore.lyrics(trackId: songID)
+            return NeteaseMusicLyrics(kmp: result)
+        } catch {
+            throw KMPBridge.mapMusicError(error)
         }
-        lyricCache[songID] = lyrics
-        if needsSave { save(lyrics, key: key) }
-        return lyrics
     }
 
-    func requestArtwork(_ urls: [URL]) { artworkLoader.request(urls) }
-    func cachedArtworkURL(for remote: URL) -> URL? { cachedArtworkURL(remote) }
-    func cachedArtworkURL(_ remote: URL) -> URL? { artworkLoader.cachedURL(remote) }
-    func cachedArtworkFile(_ remote: URL) async -> URL? { await artworkLoader.cachedFile(remote) }
+    func requestArtwork(_ urls: [URL]) {
+        let strings = urls.filter { $0.scheme == "https" }.map(\.absoluteString)
+        guard !strings.isEmpty else { return }
+        kmpStore.requestArtwork(urls: strings, notifyCached: true, demand: .standard)
+    }
+
+    func cachedArtworkURL(for remote: URL) -> URL? {
+        cachedArtworkURL(remote)
+    }
+
+    func cachedArtworkURL(_ remote: URL) -> URL? {
+        guard let owner = userID else { return nil }
+        return artworkCache.cachedURL(for: remote, scope: String(owner))
+    }
+
+    func cachedArtworkFile(_ remote: URL) async -> URL? {
+        guard let owner = userID, !Task.isCancelled else { return nil }
+        let revision = sessionRevision
+        let file = await artworkCache.cachedFileURL(for: remote, scope: String(owner))
+        guard revision == sessionRevision, userID == owner else { return nil }
+        return file
+    }
+
     func resolveArtworkFile(_ remote: URL, cachedOnly: Bool = false) async -> URL? {
-        await artworkLoader.resolveFile(remote, cachedOnly: cachedOnly)
+        guard let owner = userID, !Task.isCancelled else { return nil }
+        let revision = sessionRevision
+        let scope = String(owner)
+        if let existing = await artworkCache.cachedFileURL(for: remote, scope: scope) {
+            guard revision == sessionRevision, userID == owner else { return nil }
+            return existing
+        }
+        guard !cachedOnly, remote.scheme == "https" else { return nil }
+        guard let file = try? await artworkCache.imageURL(for: remote, scope: scope, demand: .foreground),
+              revision == sessionRevision, userID == owner else { return nil }
+        PerformanceDiagnostics.event("ArtworkReady")
+        onArtworkChange?([remote])
+        return file
     }
 
     func artwork(_ remote: URL) async throws -> URL {
         if let cached = cachedArtworkURL(remote) { return cached }
-        guard remote.scheme == "https", let userID else { throw NeteaseAccountError.authenticationRequired }
-        let revision = generation
-        let file = try await run { [artworkCache] _ in
-            try await artworkCache.imageURL(for: remote, scope: String(userID))
+        guard remote.scheme == "https", let owner = userID else {
+            throw NeteaseAccountError.authenticationRequired
         }
+        let revision = sessionRevision
+        let file = try await artworkCache.imageURL(for: remote, scope: String(owner))
         try Task.checkCancellation()
-        guard revision == generation else { throw CancellationError() }
-        PerformanceDiagnostics.event("ArtworkReady"); onArtworkChange?([remote])
+        guard revision == sessionRevision else { throw CancellationError() }
+        PerformanceDiagnostics.event("ArtworkReady")
+        onArtworkChange?([remote])
         return file
     }
 
+    func cachedPlaylistCoverFile(id: Int64) async -> URL? {
+        guard let owner = userID, !Task.isCancelled else { return nil }
+        let revision = sessionRevision
+        let remote: URL?
+        if let existing = loadedPlaylistCover(id: id) {
+            remote = existing
+        } else {
+            let detail = try? await pages.load(NeteasePlaylistDetail.self, scope: String(owner), key: "playlist:\(id)")
+            remote = detail?.displayArtworkURL(ownerID: owner)
+        }
+        guard revision == sessionRevision, let remote, !Task.isCancelled else { return nil }
+        return await cachedArtworkFile(remote)
+    }
+
     func prepareEditingTracks(_ id: Int64) async throws {
-        try await restorePlaylist(id: id)
-        if details[id]?.trackIDs == nil {
-            guard await load(id: id, mode: .refresh), details[id]?.trackIDs != nil else {
-                throw PlaylistWriteFailure.message("请联网载入一次歌单后再编辑。")
-            }
+        do {
+            _ = try await kmpStore.prepareEditingTracks(playlistId: id)
+        } catch {
+            throw KMPBridge.mapMusicError(error)
         }
     }
 
     func confirmedEditingOrder(_ id: Int64) async throws -> [Int64] {
-        guard let owner = userID else { throw NeteaseAccountError.authenticationRequired }
-        let revision = generation
-        let existing = details[id]
-        let detail = try await run { [client] credential in
-            try await client.detail(id: id, credential: credential,
-                trackLimit: max(existing?.nextOffset ?? 0, NeteasePlaylistDetail.initialPageSize),
-                prefetched: existing?.songs ?? [])
+        do {
+            return try await kmpStore.confirmedEditingOrder(playlistId: id).map(\.int64Value)
+        } catch {
+            throw KMPBridge.mapMusicError(error)
         }
-        guard revision == generation, !Task.isCancelled else { throw CancellationError() }
-        guard detail.playlist.id == id, detail.playlist.isManageable(by: owner),
-              let ids = detail.trackIDs, ids.count == detail.playlist.trackCount else {
-            throw PlaylistWriteFailure.message("无法确认歌单的编辑权限或完整曲序，请刷新后再试。")
-        }
-        apply(detail)
-        onChange?()
-        return ids
     }
 
-    func fullTrackIDs(_ id: Int64) -> [Int64]? { details[id]?.trackIDs }
-
     func createAccountPlaylist(name: String, isPublic: Bool, creatorName: String) async throws -> Int64 {
-        guard let owner = userID else { throw NeteaseAccountError.authenticationRequired }
-        guard !isOffline else { throw PlaylistWriteFailure.message("新建网易云歌单需要联网。") }
-        let revision = generation
-        let id: Int64
         do {
-            id = try await run { [client] in try await client.createPlaylist(name: name, isPublic: isPublic, credential: $0) }
+            let id = try await kmpStore.createAccountPlaylist(
+                name: name,
+                isPublic: isPublic,
+                creatorName: creatorName
+            )
+            return id.int64Value
         } catch {
-            guard revision == generation, !Task.isCancelled else { throw CancellationError() }
-            switch error {
-            case NeteaseAccountError.http(500...599), NeteaseAccountError.http(408),
-                 NeteaseAccountError.network, NeteaseAccountError.invalidResponse, NeteaseAccountError.emptyResponse,
-                 is URLError, is DecodingError:
-                _ = await refreshPlaylists(userID: owner, revision: revision)
-                guard generation == revision, !Task.isCancelled else { throw CancellationError() }
-                throw PlaylistWriteFailure.creationUnconfirmed
-            default: throw error
-            }
+            throw KMPBridge.mapMusicError(error)
         }
-        guard generation == revision, !Task.isCancelled else { throw CancellationError() }
-        let item = NeteaseMusicPlaylist(id: id, title: name, creator: creatorName, creatorID: owner,
-            artworkURL: nil, trackCount: 0, isFavorites: false, createTime: Date(),
-            privacy: isPublic ? 0 : 10, specialType: 0)
-        listWriteRevision = UUID()
-        playlists.removeAll { $0.id == id }
-        playlists.insert(item, at: 0)
-        apply(.init(playlist: item, songs: [], addedTimes: [:], trackIDs: [], loadedTrackCount: 0))
-        saveSummary()
-        onChange?()
-        AppLogger.library.notice("action.playlist.create.ok playlist_id=\(id) public=\(isPublic)")
-        return id
     }
 
     func changeAccountPlaylist(_ id: Int64, change: NeteasePlaylistChange) async throws {
-        guard let owner = userID, playlists.contains(where: { $0.id == id && $0.isManageable(by: owner) }) else {
-            throw NeteaseAccountError.authenticationRequired
-        }
-        guard !isOffline else { throw PlaylistWriteFailure.message("这项歌单修改需要联网。") }
-        let revision = generation
-        guard writingPlaylistIDs.insert(id).inserted else { throw PlaylistWriteFailure.message("这张歌单正在保存，请稍后重试。") }
-        defer { if revision == generation { writingPlaylistIDs.remove(id) } }
-        if let pending = detailTasks[id] { _ = await pending.value }
-        guard revision == generation, !Task.isCancelled else { throw CancellationError() }
-        try await restorePlaylist(id: id)
-        guard revision == generation, !Task.isCancelled else { throw CancellationError() }
-        let existing = details[id]
-        let prefetchedSongs = Self.prefetchedSongs(for: change, existing: existing, storeSongs: songs)
         do {
-            let detail = try await run { [client] in
-                try await client.write(change, id: id, owner: owner, credential: $0,
-                                       cachedDetail: existing, prefetchedSongs: prefetchedSongs)
-            }
-            guard revision == generation, !Task.isCancelled else { throw CancellationError() }
-            if let detail {
-                if let index = playlists.firstIndex(where: { $0.id == id }) { playlists[index] = detail.playlist }
-                apply(detail)
-                if detail.hasInitialPage {
-                    detailDates[id] = Date()
-                } else {
-                    detailDates.removeValue(forKey: id)
-                }
-            } else {
-                playlists.removeAll { $0.id == id }
-                details[id] = nil
-                playlistTracks[id] = nil
-                morePlaylistIDs.remove(id)
-            }
-            listWriteRevision = UUID()
-            saveSummary()
-            onChange?()
-            AppLogger.library.notice("action.playlist.edit.ok playlist_id=\(id) kind=\(change.diagnosticKind, privacy: .public)")
+            try await kmpStore.changeAccountPlaylist(playlistId: id, change: change.toKmp())
         } catch {
-            AppLogger.failure(AppLogger.library, "action.playlist.edit.fail", error: error)
-            guard revision == generation, !Task.isCancelled else { throw CancellationError() }
-            if let fresh = try? await run({ [client] in
-                try await client.detail(id: id, credential: $0,
-                                        trackLimit: max(NeteasePlaylistDetail.initialPageSize, existing?.nextOffset ?? 0),
-                                        prefetched: existing?.songs ?? [])
-            }), generation == revision {
-                apply(fresh)
-                if let index = playlists.firstIndex(where: { $0.id == id }) { playlists[index] = fresh.playlist }
-                listWriteRevision = UUID()
-                saveSummary()
-                onChange?()
-            }
-            throw error
+            throw KMPBridge.mapMusicError(error)
         }
-    }
-
-    private static func prefetchedSongs(for change: NeteasePlaylistChange,
-                                        existing: NeteasePlaylistDetail?,
-                                        storeSongs: [Int64: NeteaseMusicSong]) -> [NeteaseMusicSong] {
-        guard case .tracks(let trackChange) = change else { return [] }
-        let referencedIDs: [Int64] = switch trackChange {
-        case .prepend(let ids): ids
-        case .edit(_, let desired): desired
-        case .remove: []
-        }
-        var seen = Set(existing?.songs.map(\.id) ?? [])
-        var resolved: [NeteaseMusicSong] = []
-        for songID in referencedIDs where seen.insert(songID).inserted {
-            if let song = storeSongs[songID] { resolved.append(song) }
-        }
-        return resolved
     }
 
     func recordPlaybackStart(ownerID: String, songID: Int64, sourceID: Int64?) {
-        guard !isOffline, songID > 0, let userID, String(userID) == ownerID, let credential else { return }
-        enqueuePlaybackReport(ownerID: ownerID, credential: credential) { [client] activeCredential in
-            try await client.reportPlaybackStart(songID: songID, sourceID: sourceID, credential: activeCredential)
-        }
+        kmpStore.recordPlaybackStart(
+            ownerId: ownerID,
+            trackId: songID,
+            sourceId: sourceID.map { KotlinLong(value: $0) }
+        )
     }
 
     func recordPlaybackDuration(
@@ -291,22 +226,22 @@ extension NeteaseMusicStore {
         downloaded: Bool = false,
         recordedAt: Date = Date()
     ) {
-        guard songID > 0, seconds > 0, let userID, String(userID) == ownerID, credential != nil else { return }
-        let entry = NeteasePendingPlaybackReport(
-            id: UUID(),
-            ownerID: userID,
-            songID: songID,
-            sourceID: sourceID,
-            sourceType: sourceType,
-            seconds: seconds,
-            endReason: endReason,
-            downloaded: downloaded,
-            wifi: !isCellular,
-            recordedAt: recordedAt
-        )
-        playbackReports.append(entry, now: recordedAt)
-        if !isOffline {
-            flushPendingPlaybackReports(now: recordedAt)
+        let storeBox = SendableBox(kmpStore)
+        let sourceIdKmp = sourceID.map { KotlinLong(value: $0) }
+        let sourceTypeKmp = sourceType.toKmp()
+        let endReasonKmp = endReason.toKmp()
+        let recordedAtMs = KMPBridge.epochMillis(from: recordedAt)
+        Task {
+            try? await storeBox.value.recordPlaybackDuration(
+                ownerId: ownerID,
+                trackId: songID,
+                sourceId: sourceIdKmp,
+                sourceType: sourceTypeKmp,
+                seconds: Int32(seconds),
+                endReason: endReasonKmp,
+                downloaded: downloaded,
+                recordedAtMs: recordedAtMs
+            )
         }
     }
 
@@ -319,126 +254,80 @@ extension NeteaseMusicStore {
         downloaded: Bool,
         recordedAt: Date = Date()
     ) {
-        guard songID > 0, seconds > 0, let userID, String(userID) == ownerID, credential != nil else { return }
-        let draft = NeteasePendingPlaybackReport(
-            id: UUID(),
-            ownerID: userID,
-            songID: songID,
-            sourceID: sourceID,
-            sourceType: sourceType,
-            seconds: seconds,
-            endReason: .interrupt,
-            downloaded: downloaded,
-            wifi: !isCellular,
-            recordedAt: recordedAt
-        )
-        playbackReports.saveDraft(draft, ownerID: userID, now: recordedAt)
+        let storeBox = SendableBox(kmpStore)
+        let sourceIdKmp = sourceID.map { KotlinLong(value: $0) }
+        let sourceTypeKmp = sourceType.toKmp()
+        let recordedAtMs = KMPBridge.epochMillis(from: recordedAt)
+        Task {
+            try? await storeBox.value.savePlaybackReportDraft(
+                ownerId: ownerID,
+                trackId: songID,
+                sourceId: sourceIdKmp,
+                sourceType: sourceTypeKmp,
+                seconds: Int32(seconds),
+                downloaded: downloaded,
+                recordedAtMs: recordedAtMs
+            )
+        }
     }
 
     func clearPlaybackReportDraft() {
-        guard let userID else { return }
-        playbackReports.saveDraft(nil, ownerID: userID)
+        let storeBox = SendableBox(kmpStore)
+        Task {
+            try? await storeBox.value.clearPlaybackReportDraft()
+        }
+    }
+
+    func waitForPlaybackReports() async {
+        try? await kmpStore.waitForPlaybackReports()
     }
 
     func flushPendingPlaybackReports(promoteDraft: Bool = false, now: Date = Date()) {
-        guard !isOffline, let userID, let credential else { return }
-        let revision = generation
-        let previous = playbackReportChain
-        let task = sessionScope.task { [self] in
-            await previous?.value
-            guard !Task.isCancelled, generation == revision, !isOffline,
-                  self.userID == userID, self.credential == credential else { return }
-            let entries = playbackReports.loadForFlush(ownerID: userID, promoteDraft: promoteDraft, now: now)
-            for entry in entries {
-                guard !Task.isCancelled, generation == revision, !isOffline,
-                      self.userID == userID, self.credential == credential else { break }
-                do {
-                    try await client.reportPlaybackDuration(
-                        songID: entry.songID,
-                        sourceID: entry.sourceID,
-                        sourceType: entry.sourceType,
-                        seconds: entry.seconds,
-                        endReason: entry.endReason,
-                        downloaded: entry.downloaded,
-                        wifi: entry.wifi,
-                        credential: credential
-                    )
-                    playbackReports.remove(id: entry.id, ownerID: userID)
-                } catch {
-                    AppLogger.failure(AppLogger.playback, "netease.playback.report", error: error)
-                    if Self.shouldDropFailedPlaybackReport(after: error) {
-                        playbackReports.remove(id: entry.id, ownerID: userID)
-                        continue
-                    }
-                    break
-                }
-            }
-        }
-        playbackReportChain = task
+        kmpStore.flushPendingPlaybackReports(
+            promoteDraft: promoteDraft,
+            nowMs: KMPBridge.epochMillis(from: now)
+        )
     }
 
     func flushPendingPlaybackReportsBeforeLogout(whileCurrent: @escaping @MainActor () -> Bool) async {
-        guard !isOffline, let userID, let credential else { return }
-        let entries = playbackReports.loadForFlush(ownerID: userID, promoteDraft: true)
-        guard !entries.isEmpty else { return }
-        if let pending = playbackReportChain {
-            await pending.value
-        }
-        guard whileCurrent(), !Task.isCancelled, !isOffline else { return }
-        let remaining = playbackReports.loadForFlush(ownerID: userID, promoteDraft: false)
-        for entry in remaining {
-            guard whileCurrent(), !Task.isCancelled, !isOffline else { break }
-            do {
-                try await client.reportPlaybackDuration(
-                    songID: entry.songID,
-                    sourceID: entry.sourceID,
-                    sourceType: entry.sourceType,
-                    seconds: entry.seconds,
-                    endReason: entry.endReason,
-                    downloaded: entry.downloaded,
-                    wifi: entry.wifi,
-                    credential: credential
-                )
-                playbackReports.remove(id: entry.id, ownerID: userID)
-            } catch {
-                AppLogger.failure(AppLogger.playback, "netease.playback.report", error: error)
-                if Self.shouldDropFailedPlaybackReport(after: error) {
-                    playbackReports.remove(id: entry.id, ownerID: userID)
-                    continue
-                }
-                break
+        let storeBox = SendableBox(kmpStore)
+        let flag = CurrentSessionFlag(initial: whileCurrent())
+        let pollTask = Task { @MainActor in
+            while !Task.isCancelled {
+                flag.set(whileCurrent())
+                try? await Task.sleep(for: .milliseconds(25))
             }
         }
+        defer {
+            pollTask.cancel()
+            flag.set(whileCurrent())
+        }
+        try? await Self.runFlushBeforeLogout(store: storeBox, flag: flag)
     }
 
-    private static func shouldDropFailedPlaybackReport(after error: Error) -> Bool {
-        switch error {
-        case NeteaseAccountError.server(let code):
-            return (400..<500).contains(code) && code != 401 && code != 405 && code != 408 && code != 429
-        case NeteaseAccountError.http(let status):
-            return (400..<500).contains(status) && status != 401 && status != 405 && status != 408 && status != 429
-        case let webError as NeteaseWebResponseError:
-            return (400..<500).contains(webError.code) && webError.code != 401 && webError.code != 405 && webError.code != 408 && webError.code != 429
-        default:
-            return false
+    private nonisolated static func runFlushBeforeLogout(
+        store: SendableBox<NeoMusicCore.NeteaseMusicStore>,
+        flag: CurrentSessionFlag
+    ) async throws {
+        try await store.value.flushPendingPlaybackReportsBeforeLogout {
+            KotlinBoolean(value: flag.get())
         }
     }
+}
 
-    private func enqueuePlaybackReport(ownerID: String,
-                                       credential: NeteaseCredential,
-                                       operation: @escaping @Sendable (NeteaseCredential) async throws -> Void) {
-        let revision = generation
-        let previous = playbackReportChain
-        let task = sessionScope.task { [self] in
-            await previous?.value
-            guard !Task.isCancelled, generation == revision, !isOffline,
-                  userID.map(String.init) == ownerID, self.credential == credential else { return }
-            do {
-                try await operation(credential)
-            } catch {
-                AppLogger.failure(AppLogger.playback, "netease.playback.report", error: error)
-            }
-        }
-        playbackReportChain = task
+private final class CurrentSessionFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Bool
+
+    init(initial: Bool) {
+        self.value = initial
+    }
+
+    func get() -> Bool {
+        lock.withLock { value }
+    }
+
+    func set(_ newValue: Bool) {
+        lock.withLock { value = newValue }
     }
 }

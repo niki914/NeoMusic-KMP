@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+@preconcurrency import NeoMusicCore
 import Nuke
 
 enum NeteaseArtworkURL {
@@ -68,7 +69,7 @@ final class NeteaseArtworkCache {
     static let shared = NeteaseArtworkCache(
         directory: AppStoragePaths.neteaseArtworkCache,
         countLimit: 4_096)
-    static let didEvictArtwork = Notification.Name("NeoMusic.NeteaseArtworkCache.didEvictArtwork")
+    nonisolated static let didEvictArtwork = Notification.Name("NeoMusic.NeteaseArtworkCache.didEvictArtwork")
 
     nonisolated static func eviction(in notification: Notification) -> (scope: String, urls: Set<URL>)? {
         guard let scope = notification.userInfo?["scope"] as? String,
@@ -94,6 +95,7 @@ final class NeteaseArtworkCache {
     }()
     private var index = FileIndex()
     private var resources: [String: Resource] = [:]
+    private let pathMirror = ArtworkPathMirror()
     private var restored = false
     private var restoreTasks: [String: Task<Void, Never>] = [:]
     private var activeRestoreTask: Task<Void, Never>?
@@ -265,10 +267,40 @@ final class NeteaseArtworkCache {
                 evicted[resource.scope, default: []].insert(resource.remote)
             }
         }
+        pathMirror.replace(files: index.files)
         for (scope, urls) in evicted {
             NotificationCenter.default.post(name: Self.didEvictArtwork, object: self,
                 userInfo: ["scope": scope, "urls": urls])
         }
+    }
+
+    /// Thread-safe KMP `ArtworkCachePort` adapter backed by this Nuke cache and `didEvictArtwork`.
+    nonisolated func makeKmpArtworkCachePort() -> any ArtworkCachePort {
+        NukeArtworkCachePortAdapter(cache: self, pathMirror: pathMirror)
+    }
+
+    nonisolated fileprivate static func mirrorCompatibleKeys(for remote: URL, scope: String, maxPixelSize: Int?) -> [String] {
+        let target = (maxPixelSize.flatMap { $0 > 0 ? min($0, NeteaseArtworkURL.pixelSize) : nil }) ?? NeteaseArtworkURL.pixelSize
+        let primary = mirrorKey(remote, scope: scope, pixelSize: target)
+        guard NeteaseArtworkURL.storesSizedVariant(remote) else { return [primary] }
+        var candidates = [primary]
+        let fullKey = mirrorKey(remote, scope: scope, pixelSize: NeteaseArtworkURL.pixelSize)
+        if target < NeteaseArtworkURL.pixelSize, fullKey != primary {
+            candidates.append(fullKey)
+        }
+        let suffix = ".v\(NeteaseArtworkURL.legacyUnversionedPixelSize).image"
+        if NeteaseArtworkURL.pixelSize == NeteaseArtworkURL.legacyUnversionedPixelSize,
+           fullKey.hasSuffix(suffix) {
+            candidates.append(String(fullKey.dropLast(suffix.count)) + ".image")
+        }
+        return candidates
+    }
+
+    nonisolated private static func mirrorKey(_ remote: URL, scope: String, pixelSize: Int) -> String {
+        let variant = NeteaseArtworkURL.storesSizedVariant(remote) ? ":\(pixelSize)" : ""
+        let suffix = variant.isEmpty ? ".image" : ".v\(pixelSize).image"
+        return SHA256.hexDigest(of: Data(scope.utf8)) + "-"
+            + SHA256.hexDigest(of: Data(remote.absoluteString.utf8)) + suffix
     }
 
     private static func downloadArtwork(_ remote: URL, pixelSize: Int, pipeline: ImagePipeline,
@@ -516,5 +548,119 @@ actor NeteaseArtworkFiles {
         totalBytes -= entry.value.bytes
         revision += 1
         return true
+    }
+}
+
+private final class ArtworkPathMirror: @unchecked Sendable {
+    private let lock = NSLock()
+    private var files: [String: URL] = [:]
+
+    func replace(files next: [String: URL]) {
+        lock.lock()
+        files = next
+        lock.unlock()
+    }
+
+    func file(for url: String, scope: String, maxPixelSize: Int? = nil) -> URL? {
+        guard let remote = URL(string: url), remote.scheme == "https" else { return nil }
+        let candidates = NeteaseArtworkCache.mirrorCompatibleKeys(
+            for: remote,
+            scope: scope,
+            maxPixelSize: maxPixelSize
+        )
+        lock.lock()
+        defer { lock.unlock() }
+        guard !files.isEmpty else { return nil }
+        for key in candidates {
+            if let file = files[key] { return file }
+        }
+        return nil
+    }
+}
+
+private final class ArtworkEvictionFlow: NSObject, Kotlinx_coroutines_coreFlow, @unchecked Sendable {
+    private weak var cache: NeteaseArtworkCache?
+
+    init(cache: NeteaseArtworkCache) {
+        self.cache = cache
+    }
+
+    func __collect(
+        collector: any Kotlinx_coroutines_coreFlowCollector,
+        completionHandler: @escaping @Sendable ((any Error)?) -> Void
+    ) {
+        let collectorBox = SendableBox(collector)
+        let cacheRef = self.cache
+        Task {
+            guard let cache = cacheRef else {
+                completionHandler(nil)
+                return
+            }
+            for await notification in NotificationCenter.default.notifications(
+                named: NeteaseArtworkCache.didEvictArtwork,
+                object: cache
+            ) {
+                guard !Task.isCancelled else { break }
+                guard let eviction = NeteaseArtworkCache.eviction(in: notification),
+                      !eviction.urls.isEmpty else { continue }
+                let event = ArtworkEvictionEvent(
+                    scope: eviction.scope,
+                    urls: Set(eviction.urls.map(\.absoluteString))
+                )
+                do {
+                    try await collectorBox.value.emit(value: event)
+                } catch {
+                    break
+                }
+            }
+            completionHandler(nil)
+        }
+    }
+}
+
+private final class NukeArtworkCachePortAdapter: NSObject, ArtworkCachePort, @unchecked Sendable {
+    private let cache: NeteaseArtworkCache
+    private let pathMirror: ArtworkPathMirror
+    private let evictionFlow: ArtworkEvictionFlow
+
+    init(cache: NeteaseArtworkCache, pathMirror: ArtworkPathMirror) {
+        self.cache = cache
+        self.pathMirror = pathMirror
+        self.evictionFlow = ArtworkEvictionFlow(cache: cache)
+    }
+
+    var evictions: SkieSwiftFlow<ArtworkEvictionEvent> {
+        SkieSwiftFlow(SkieKotlinFlow<ArtworkEvictionEvent>(evictionFlow))
+    }
+
+    func cachedUrl(url: String, scope: String) -> String? {
+        pathMirror.file(for: url, scope: scope)?.absoluteString
+    }
+
+    func cachedFilePath(url: String, scope: String) -> String? {
+        pathMirror.file(for: url, scope: scope)?.path
+    }
+
+    func __fetch(
+        url: String,
+        scope: String,
+        demand: ArtworkDemand,
+        maxPixelSize: Int32
+    ) async throws -> String {
+        guard let remote = URL(string: url), remote.scheme == "https" else {
+            throw URLError(.unsupportedURL)
+        }
+        let mappedDemand: NeteaseArtworkCache.Demand = switch demand {
+        case .prefetch: .prefetch
+        case .standard: .standard
+        case .foreground: .foreground
+        }
+        let fileURL = try await cache.imageURL(
+            for: remote,
+            scope: scope,
+            demand: mappedDemand,
+            maxPixelSize: Int(maxPixelSize)
+        )
+        return fileURL.path
     }
 }

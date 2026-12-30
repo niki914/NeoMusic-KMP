@@ -1,14 +1,45 @@
 import Foundation
+@preconcurrency import NeoMusicCore
 
 enum NeteasePlaybackReportEndReason: String, Codable, Equatable, Sendable {
     case playend
     case ui
     case interrupt
+
+    internal init(kmp: PlaybackReportEndReason) {
+        switch kmp {
+        case .playEnd: self = .playend
+        case .ui: self = .ui
+        case .interrupt: self = .interrupt
+        }
+    }
+
+    internal func toKmp() -> PlaybackReportEndReason {
+        switch self {
+        case .playend: .playEnd
+        case .ui: .ui
+        case .interrupt: .interrupt
+        }
+    }
 }
 
 enum NeteasePlaybackReportSource: String, Codable, Equatable, Sendable {
     case list
     case album
+
+    internal init(kmp: PlaybackReportSource) {
+        switch kmp {
+        case .list: self = .list
+        case .album: self = .album
+        }
+    }
+
+    internal func toKmp() -> PlaybackReportSource {
+        switch self {
+        case .list: .list
+        case .album: .album
+        }
+    }
 }
 
 struct NeteasePendingPlaybackReport: Codable, Equatable, Sendable {
@@ -22,126 +53,146 @@ struct NeteasePendingPlaybackReport: Codable, Equatable, Sendable {
     let downloaded: Bool
     let wifi: Bool
     let recordedAt: Date
+
+    internal init(kmp: PendingPlaybackReport) {
+        self.id = KMPBridge.uuid(fromString: kmp.id)
+        self.ownerID = kmp.ownerId
+        self.songID = kmp.trackId
+        self.sourceID = kmp.sourceId?.int64Value
+        self.sourceType = NeteasePlaybackReportSource(kmp: kmp.sourceType)
+        self.seconds = Int(kmp.seconds)
+        self.endReason = NeteasePlaybackReportEndReason(kmp: kmp.endReason)
+        self.downloaded = kmp.downloaded
+        self.wifi = kmp.wifi
+        self.recordedAt = KMPBridge.date(epochMillis: kmp.recordedAtMs)
+    }
+
+    internal init(
+        id: UUID,
+        ownerID: Int64,
+        songID: Int64,
+        sourceID: Int64?,
+        sourceType: NeteasePlaybackReportSource,
+        seconds: Int,
+        endReason: NeteasePlaybackReportEndReason,
+        downloaded: Bool,
+        wifi: Bool,
+        recordedAt: Date
+    ) {
+        self.id = id
+        self.ownerID = ownerID
+        self.songID = songID
+        self.sourceID = sourceID
+        self.sourceType = sourceType
+        self.seconds = seconds
+        self.endReason = endReason
+        self.downloaded = downloaded
+        self.wifi = wifi
+        self.recordedAt = recordedAt
+    }
+
+    internal func toKmp() -> PendingPlaybackReport {
+        PendingPlaybackReport(
+            id: id.uuidString,
+            ownerId: ownerID,
+            trackId: songID,
+            sourceId: sourceID.map { KotlinLong(value: $0) },
+            sourceType: sourceType.toKmp(),
+            seconds: Int32(seconds),
+            endReason: endReason.toKmp(),
+            downloaded: downloaded,
+            wifi: wifi,
+            recordedAtMs: KMPBridge.epochMillis(from: recordedAt)
+        )
+    }
 }
 
-final class NeteasePlaybackReportStore {
+/// Thin Swift wrapper backed by KMP `NeoMusicCore.NeteasePlaybackReportStore`.
+final class NeteasePlaybackReportStore: @unchecked Sendable {
     static let retentionInterval: TimeInterval = 7 * 24 * 60 * 60
     static let maxQueuedEntries = 500
 
-    private struct Envelope: Codable {
-        var pending: [NeteasePendingPlaybackReport] = []
-        var draft: NeteasePendingPlaybackReport?
-    }
-
-    private let directory: URL
-    private let fileManager: FileManager
+    private let kmpStore: NeoMusicCore.NeteasePlaybackReportStore
 
     init(directory: URL, fileManager: FileManager = .default) {
-        self.directory = directory
-        self.fileManager = fileManager
+        let _ = fileManager
+        self.kmpStore = NeoMusicAppleRuntime.companion.createPlaybackReportStore(directory: directory.path)
     }
 
-    func loadForFlush(ownerID: Int64, promoteDraft: Bool = false, now: Date = Date()) -> [NeteasePendingPlaybackReport] {
-        var envelope = readEnvelope(ownerID: ownerID)
-        var changed = prune(&envelope, now: now)
-        if promoteDraft, let draft = envelope.draft {
-            envelope.draft = nil
-            if isFresh(draft, now: now), !envelope.pending.contains(where: { $0.id == draft.id }) {
-                envelope.pending.append(draft)
-                trimOverflow(&envelope.pending)
-            }
-            changed = true
+    internal init(kmpStore: NeoMusicCore.NeteasePlaybackReportStore) {
+        self.kmpStore = kmpStore
+    }
+
+    func loadForFlush(
+        ownerID: Int64,
+        promoteDraft: Bool = false,
+        now: Date = Date()
+    ) -> [NeteasePendingPlaybackReport] {
+        let nowMs = KMPBridge.epochMillis(from: now)
+        let box = SendableBox<[NeteasePendingPlaybackReport]>([])
+        let resultBox = runBlockingResult { [kmpStore] in
+            let entries = try await kmpStore.loadForFlush(
+                ownerId: ownerID,
+                promoteDraft: promoteDraft,
+                nowMs: nowMs
+            )
+            return entries.map(NeteasePendingPlaybackReport.init(kmp:))
         }
-        if changed { writeEnvelope(envelope, ownerID: ownerID) }
-        return envelope.pending
+        return resultBox ?? box.value
     }
 
     func append(_ entry: NeteasePendingPlaybackReport, now: Date = Date()) {
-        var envelope = readEnvelope(ownerID: entry.ownerID)
-        _ = prune(&envelope, now: now)
-        guard isFresh(entry, now: now) else {
-            writeEnvelope(envelope, ownerID: entry.ownerID)
-            return
+        let nowMs = KMPBridge.epochMillis(from: now)
+        let kmpEntry = entry.toKmp()
+        _ = runBlockingResult { [kmpStore] in
+            try await kmpStore.append(entry: kmpEntry, nowMs: nowMs)
+            return true
         }
-        if !envelope.pending.contains(where: { $0.id == entry.id }) {
-            envelope.pending.append(entry)
-            trimOverflow(&envelope.pending)
-        }
-        writeEnvelope(envelope, ownerID: entry.ownerID)
     }
 
     func remove(id: UUID, ownerID: Int64, now: Date = Date()) {
-        var envelope = readEnvelope(ownerID: ownerID)
-        let before = envelope.pending.count
-        envelope.pending.removeAll { $0.id == id }
-        let pruned = prune(&envelope, now: now)
-        if envelope.pending.count != before || pruned {
-            writeEnvelope(envelope, ownerID: ownerID)
+        let nowMs = KMPBridge.epochMillis(from: now)
+        let idString = id.uuidString
+        _ = runBlockingResult { [kmpStore] in
+            try await kmpStore.remove(id: idString, ownerId: ownerID, nowMs: nowMs)
+            return true
         }
     }
 
     func saveDraft(_ draft: NeteasePendingPlaybackReport?, ownerID: Int64, now: Date = Date()) {
-        var envelope = readEnvelope(ownerID: ownerID)
-        _ = prune(&envelope, now: now)
-        if let draft, isFresh(draft, now: now) {
-            envelope.draft = draft
-        } else {
-            envelope.draft = nil
+        let nowMs = KMPBridge.epochMillis(from: now)
+        let kmpDraft = draft?.toKmp()
+        _ = runBlockingResult { [kmpStore] in
+            try await kmpStore.saveDraft(draft: kmpDraft, ownerId: ownerID, nowMs: nowMs)
+            return true
         }
-        writeEnvelope(envelope, ownerID: ownerID)
     }
 
     func removeAll(ownerID: Int64) {
-        try? fileManager.removeItem(at: fileURL(for: ownerID))
-    }
-
-    private func fileURL(for ownerID: Int64) -> URL {
-        directory.appending(path: "pending-\(ownerID).json", directoryHint: .notDirectory)
-    }
-
-    private func isFresh(_ entry: NeteasePendingPlaybackReport, now: Date) -> Bool {
-        now.timeIntervalSince(entry.recordedAt) <= Self.retentionInterval
-    }
-
-    private func prune(_ envelope: inout Envelope, now: Date) -> Bool {
-        let before = envelope.pending.count
-        envelope.pending.removeAll { !isFresh($0, now: now) }
-        var changed = envelope.pending.count != before
-        if let draft = envelope.draft, !isFresh(draft, now: now) {
-            envelope.draft = nil
-            changed = true
-        }
-        return changed
-    }
-
-    private func trimOverflow(_ pending: inout [NeteasePendingPlaybackReport]) {
-        if pending.count > Self.maxQueuedEntries {
-            pending.removeFirst(pending.count - Self.maxQueuedEntries)
+        _ = runBlockingResult { [kmpStore] in
+            _ = try await kmpStore.removeAll(ownerId: ownerID)
+            return true
         }
     }
 
-    private func readEnvelope(ownerID: Int64) -> Envelope {
-        let url = fileURL(for: ownerID)
-        guard let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode(Envelope.self, from: data) else {
-            return Envelope()
+    private func runBlockingResult<T: Sendable>(
+        _ operation: @escaping @Sendable () async throws -> T
+    ) -> T? {
+        let semaphore = DispatchSemaphore(value: 0)
+        let output = PlaybackReportOutputBox<T>()
+        Task.detached(priority: .userInitiated) {
+            defer { semaphore.signal() }
+            do {
+                output.value = try await operation()
+            } catch {
+                AppLogger.failure(AppLogger.playback, "netease.playback.report.persist", error: error)
+            }
         }
-        return decoded
+        semaphore.wait()
+        return output.value
     }
+}
 
-    private func writeEnvelope(_ envelope: Envelope, ownerID: Int64) {
-        let url = fileURL(for: ownerID)
-        if envelope.pending.isEmpty && envelope.draft == nil {
-            try? fileManager.removeItem(at: url)
-            return
-        }
-        do {
-            try AppStoragePaths.prepareCacheDirectory(directory)
-            let data = try JSONEncoder().encode(envelope)
-            try data.write(to: url, options: .atomic)
-            AppStoragePaths.excludeFromBackup(url)
-        } catch {
-            AppLogger.failure(AppLogger.playback, "netease.playback.report.persist", error: error)
-        }
-    }
+private final class PlaybackReportOutputBox<T>: @unchecked Sendable {
+    var value: T?
 }

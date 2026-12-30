@@ -1,8 +1,8 @@
 import Foundation
 
 enum NowPlayingWidgetConstants {
-    static let appGroupID = "group.com.elsterlee.NeoMusic"
-    static let widgetKind = "com.elsterlee.NeoMusic.NowPlayingCover"
+    static let appGroupID = "group.com.elsterlee.NeoMusic.kmp"
+    static let widgetKind = "com.elsterlee.NeoMusic.kmp.NowPlayingCover"
 }
 
 struct NowPlayingWidgetBackdrop: Codable, Equatable, Sendable {
