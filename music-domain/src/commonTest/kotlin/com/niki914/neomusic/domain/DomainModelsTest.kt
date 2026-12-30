@@ -127,6 +127,9 @@ class DomainModelsTest {
         assertEquals("csrf", cred.copy(csrfToken = " csrf ").csrfToken)
         assertFailsWith<DomainError.AuthenticationRequired> { AuthCredential("   ", "abc") }
         assertFailsWith<DomainError.AuthenticationRequired> { cred.copy(token = "  ") }
+        val described = AuthCredential("secret-token", "secret-csrf").toString()
+        assertFalse(described.contains("secret-token"))
+        assertFalse(described.contains("secret-csrf"))
     }
 
     @Test

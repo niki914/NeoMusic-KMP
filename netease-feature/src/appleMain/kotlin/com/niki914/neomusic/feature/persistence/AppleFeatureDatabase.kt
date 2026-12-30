@@ -26,9 +26,33 @@ fun createFeatureDatabase(dbPath: String): NeoMusicFeatureDatabase {
             error = null,
         )
     }
+    deleteIfCorrupt(dbPath)
     val builder = Room.databaseBuilder<NeoMusicFeatureDatabase>(name = dbPath)
         .setDriver(BundledSQLiteDriver())
     return configureFeatureDatabase(builder)
+}
+
+// WHY: this DB holds only cache/KV, so a corrupt file is deleted and rebuilt instead of bricking every read until reinstall (mirrors main).
+@OptIn(ExperimentalForeignApi::class)
+private fun deleteIfCorrupt(dbPath: String) {
+    val manager = NSFileManager.defaultManager
+    if (!manager.fileExistsAtPath(dbPath)) return
+    val corrupt = try {
+        val connection = BundledSQLiteDriver().open(dbPath)
+        try {
+            val statement = connection.prepare("PRAGMA quick_check")
+            !statement.step() || statement.getText(0) != "ok"
+        } finally {
+            connection.close()
+        }
+    } catch (error: Exception) {
+        true
+    }
+    if (corrupt) {
+        listOf("", "-wal", "-shm", "-journal").forEach { suffix ->
+            manager.removeItemAtPath("$dbPath$suffix", null)
+        }
+    }
 }
 
 fun createInMemoryFeatureDatabase(): NeoMusicFeatureDatabase {

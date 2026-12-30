@@ -17,11 +17,24 @@ internal class DownloadTransferCoordinator(
     private val store: NeteaseDownloadStore,
 ) {
     private val committer = DownloadCommitter(store, ::checkActive)
+    private val progressReported = mutableSetOf<String>()
 
     fun pump(backgroundIds: Set<String>? = null) {
-        val saved = store.currentSession ?: return
-        if (!store.isRestored || store.changingSession) return
-        if (store.changingNetwork && backgroundIds == null) return
+        val saved = store.currentSession ?: run {
+            store.featureLogger.info("Download", "download.pump.skip reason=noSession")
+            return
+        }
+        if (!store.isRestored || store.changingSession) {
+            store.featureLogger.info(
+                "Download",
+                "download.pump.skip reason=lifecycle isRestored=${store.isRestored} changingSession=${store.changingSession}",
+            )
+            return
+        }
+        if (store.changingNetwork && backgroundIds == null) {
+            store.featureLogger.info("Download", "download.pump.skip reason=changingNetwork")
+            return
+        }
         val candidates = if (backgroundIds != null) {
             backgroundIds.mapNotNull { store.jobs[it] }.filter { it.stagedFilename != null }
         } else {
@@ -89,9 +102,16 @@ internal class DownloadTransferCoordinator(
             store.setTrackState(DownloadState.Queued, job.metadata.track.id)
             return
         }
+        store.featureLogger.info(
+            "Download",
+            "download.source.resolved job=${job.id} track=${job.metadata.track.id} " +
+                "type=${source.type} quality=${source.quality} size=${source.size} " +
+                "cellular=${store.allowsCellular}",
+        )
         val allowsCellular = store.allowsCellular
         store.transferring[job.id] = allowsCellular
         store.transport.startDownload(job.id, source.url, allowsCellular)
+        store.featureLogger.info("Download", "download.transport.started job=${job.id}")
         if (job.id in store.transferring &&
             store.jobs[job.id]?.stagedFilename == null &&
             store.jobs[job.id]?.cancelled == false
@@ -111,13 +131,39 @@ internal class DownloadTransferCoordinator(
                 val job = store.jobs[event.jobId] ?: return
                 if (job.cancelled || job.stagedFilename != null) return
                 val rounded = floor(event.fraction.coerceAtLeast(0.0) * 100.0) / 100.0
+                if (progressReported.add(event.jobId)) {
+                    store.featureLogger.info(
+                        "Download",
+                        "download.progress.first job=${event.jobId} fraction=$rounded",
+                    )
+                }
                 store.setTrackState(DownloadState.Downloading(rounded), job.metadata.track.id)
+            }
+
+            is DownloadTransportEvent.Waiting -> {
+                val job = store.jobs[event.jobId] ?: return
+                if (job.cancelled || job.stagedFilename != null) return
+                store.setTrackState(DownloadState.Waiting, job.metadata.track.id)
             }
 
             is DownloadTransportEvent.Staged -> {
                 if (event.stagedFilename != DownloadPathAndCommit.transferFilename(event.jobId)) {
+                    store.featureLogger.error(
+                        "Download",
+                        "download.staged.filename_mismatch job=${event.jobId} " +
+                            "expected=${DownloadPathAndCommit.transferFilename(event.jobId)} " +
+                            "actual=${event.stagedFilename}",
+                    )
+                    progressReported.remove(event.jobId)
+                    store.transferring.remove(event.jobId)
+                    val job = store.jobs[event.jobId]
+                    if (job != null && !job.cancelled) {
+                        fail(event.jobId, "Staged filename mismatch for job ${event.jobId}")
+                        pump()
+                    }
                     return
                 }
+                progressReported.remove(event.jobId)
                 store.transferring.remove(event.jobId)
                 val job = store.jobs[event.jobId]
                 val stagedPath = DownloadPathAndCommit.transferRelativePath(event.jobId)
@@ -129,6 +175,10 @@ internal class DownloadTransferCoordinator(
                 }
                 val previousWorker = store.workers[event.jobId]
                 store.updateJob(event.jobId, job.copy(stagedFilename = event.stagedFilename))
+                store.featureLogger.info(
+                    "Download",
+                    "download.staged job=${event.jobId} file=${event.stagedFilename}",
+                )
                 store.setTrackState(DownloadState.Processing, job.metadata.track.id)
                 val revision = store.sessionScope.revision
                 val write = store.enqueuePersistence()
@@ -158,6 +208,7 @@ internal class DownloadTransferCoordinator(
             }
 
             is DownloadTransportEvent.Failed -> {
+                progressReported.remove(event.jobId)
                 store.transferring.remove(event.jobId)
                 val job = store.jobs[event.jobId] ?: return
                 if (job.cancelled || store.changingSession) return
@@ -221,6 +272,7 @@ internal class DownloadTransferCoordinator(
 
     private fun fail(jobId: String, message: String) {
         val job = store.jobs[jobId] ?: return
+        store.featureLogger.error("Download", "download.failed job=$jobId reason=$message")
         store.updateJob(jobId, job.copy(error = message))
         store.setTrackState(DownloadState.Failed(message), job.metadata.track.id)
         val revision = store.sessionScope.revision

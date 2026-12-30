@@ -71,6 +71,7 @@ internal class AccountTestStorage : CredentialStore {
     var saveError: Throwable? = null
     var deleteError: Throwable? = null
     var validationError: Throwable? = null
+    var clearCookiesError: Throwable? = null
     var beforeRead: (suspend () -> Unit)? = null
     var beforeSave: (suspend (SavedSession) -> Unit)? = null
     var beforeSnapshotSave: (suspend (AccountAvatarSnapshot) -> Unit)? = null
@@ -219,6 +220,7 @@ internal class FakeAccountGateway(
 ) : AccountGateway {
     override suspend fun profile(credential: AuthCredential): UserProfile = validate(credential)
     override suspend fun clearSessionCookies(credential: AuthCredential) {
+        storage.clearCookiesError?.let { throw it }
         storage.clearedCookies += credential.token
     }
 }

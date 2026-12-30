@@ -11,6 +11,8 @@ import com.niki914.neomusic.domain.model.DownloadState
 import com.niki914.neomusic.domain.model.SavedSession
 import com.niki914.neomusic.feature.account.DownloadSessionPort
 import com.niki914.neomusic.feature.infra.FeatureClock
+import com.niki914.neomusic.feature.infra.FeatureLogger
+import com.niki914.neomusic.feature.infra.NoopFeatureLogger
 import com.niki914.neomusic.feature.infra.RandomUuidGenerator
 import com.niki914.neomusic.feature.infra.SessionScope
 import com.niki914.neomusic.feature.infra.SystemFeatureClock
@@ -53,6 +55,7 @@ class NeteaseDownloadStore(
     internal val artworkCache: CoverArtworkLruCache = CoverArtworkLruCache(),
     scope: CoroutineScope,
     internal val clock: FeatureClock = SystemFeatureClock,
+    internal val featureLogger: FeatureLogger = NoopFeatureLogger,
     internal val uuidGenerator: UuidGenerator = RandomUuidGenerator,
     internal val ioDispatcher: CoroutineDispatcher = featureIoDispatcher,
     private val indexWriter: (suspend (String) -> Unit)? = null,

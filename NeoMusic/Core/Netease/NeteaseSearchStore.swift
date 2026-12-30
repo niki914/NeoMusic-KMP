@@ -174,8 +174,12 @@ final class NeteaseSearchStore {
         try? await kmpStore.cancelQuery()
     }
 
-    func recent() -> [String] {
+    func recent() async -> [String] {
         guard !isChangingSession else { return [] }
+        // WHY: fresh KV read via loadHistory — the cached `history` only updates through the state flow and lags a just-removed entry.
+        if let loaded = try? await kmpStore.loadHistory() {
+            return loaded
+        }
         return history
     }
 
@@ -185,10 +189,9 @@ final class NeteaseSearchStore {
         Task { try? await storeBox.value.recordHistory(query: query) }
     }
 
-    func removeHistory(_ query: String?) {
-        guard !isChangingSession else { return }
-        let storeBox = SendableBox(kmpStore)
-        Task { try? await storeBox.value.removeHistory(query: query) }
+    func removeHistory(_ query: String?) async {
+        guard !isChangingSession, !Task.isCancelled else { return }
+        try? await kmpStore.removeHistory(query: query)
     }
 
     func loadCategories(force: Bool = false) async {

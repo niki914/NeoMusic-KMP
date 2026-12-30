@@ -23,7 +23,7 @@ import com.niki914.neomusic.feature.persistence.dto.PlaylistDto
 import com.niki914.neomusic.feature.persistence.dto.StyleCategoryDto
 import com.niki914.neomusic.feature.persistence.dto.StyleDailySnapshotDto
 import com.niki914.neomusic.feature.persistence.dto.toDto
-import com.niki914.neomusic.feature.persistence.reducePrefixJson
+import com.niki914.neomusic.feature.persistence.forEachPrefixJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -130,7 +130,7 @@ internal class HomePersistenceController(
         }
 
         try {
-            pageCache.reducePrefixJson<PlaylistDetailDto, Unit>(
+            pageCache.forEachPrefixJson<PlaylistDetailDto, Unit>(
                 scope = scope,
                 prefix = KEY_PLAYLIST_PREFIX,
                 initial = Unit,
@@ -143,7 +143,7 @@ internal class HomePersistenceController(
         if (remaining.isEmpty() || !currentCoroutineContext().isActive) return found
 
         try {
-            pageCache.reducePrefixJson<DailySnapshotDto, Unit>(
+            pageCache.forEachPrefixJson<DailySnapshotDto, Unit>(
                 scope = scope,
                 prefix = KEY_DAILY_PREFIX,
                 initial = Unit,
@@ -159,6 +159,21 @@ internal class HomePersistenceController(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) { // githooks:ignore bare-catch cache scan failure degrades gracefully
+        }
+        if (remaining.isEmpty() || !currentCoroutineContext().isActive) return found
+
+        // WHY: third stage mirrors main — page cache may have evicted the daily entries while the on-disk DailyHistory archives remain.
+        val userId = scope.toLongOrNull()?.takeIf { it > 0L && scope == it.toString() }
+        if (userId != null && dailyHistoryStore != null) {
+            try {
+                for (snapshot in dailyHistoryStore.loadAll(userId)) {
+                    if (!matchesDailySnapshot(snapshot, snapshot.id)) continue
+                    if (!appendMatches(snapshot.tracks)) break
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) { // githooks:ignore bare-catch archive scan failure degrades gracefully
+            }
         }
         return found
     }

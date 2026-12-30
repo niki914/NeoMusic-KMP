@@ -191,6 +191,7 @@ internal class DownloadRemover(
 
     suspend fun remove(trackIds: List<Long>) {
         val distinctIds = trackIds.toSet()
+        store.featureLogger.info("Download", "action.download.remove count=${distinctIds.size}")
         stop(distinctIds.toList())
         val removedFiles = mutableListOf<String>()
         val removedRecords = mutableListOf<DownloadRecord>()

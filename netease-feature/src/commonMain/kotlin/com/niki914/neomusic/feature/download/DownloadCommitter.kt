@@ -68,6 +68,10 @@ internal class DownloadCommitter(
                 processingDir = processingDir,
                 recoveryCandidates = recoveryCandidates,
             )
+            store.featureLogger.info(
+                "Download",
+                "download.completed track=${track.id} quality=$actualQuality",
+            )
         } finally {
             withContext(NonCancellable + store.ioDispatcher) {
                 DownloadPathAndCommit.cleanupProcessingDirectory(store.downloadFs, processingDir)

@@ -91,7 +91,8 @@ final class NeteaseAccount {
             deviceId: client.deviceID,
             keyValueStore: UserDefaultsKeyValueStoreAdapter(defaults: defaults),
             clock: SystemFeatureClock.shared,
-            networkTypeDebounceMs: 3_000
+            networkTypeDebounceMs: 3_000,
+            featureLogger: AppLoggerFeatureLogger()
         )
         let streamCache = OnlineAudioCacheStore(
             kmpStore: runtime.audioCacheStore,
@@ -138,7 +139,7 @@ final class NeteaseAccount {
         cachedAvatar: @escaping @MainActor (URL) async -> Data?,
         loadAvatar: @escaping @MainActor (URL) async throws -> Data,
         clearAvatarCache: @escaping @MainActor () -> Void,
-        clearSessionCookies: @escaping @MainActor (NeteaseCredential) -> Void = { _ in },
+        clearSessionCookies: @escaping @MainActor (NeteaseCredential) async throws -> Void = { _ in },
         startupAvatar: NeteaseAvatarSnapshot? = nil,
         loadStartupAvatar: @escaping @Sendable () async -> NeteaseAvatarSnapshot? = { nil },
         music: NeteaseMusicStore? = nil,
@@ -184,7 +185,8 @@ final class NeteaseAccount {
             deviceId: "test-account-bridge",
             keyValueStore: nil,
             clock: SystemFeatureClock.shared,
-            networkTypeDebounceMs: 0
+            networkTypeDebounceMs: 0,
+            featureLogger: AppLoggerFeatureLogger()
         )
         let initialSnapshot = startupAvatar.map { snapshot in
             AccountAvatarSnapshot(
@@ -398,11 +400,11 @@ final class NeteaseAccount {
 
 private final class ClosureAccountGatewayAdapter: NSObject, AccountGateway, @unchecked Sendable {
     private let validateCredential: @MainActor (NeteaseCredential) async throws -> NeteaseProfile
-    private let clearSessionCookies: @MainActor (NeteaseCredential) -> Void
+    private let clearSessionCookies: @MainActor (NeteaseCredential) async throws -> Void
 
     init(
         validateCredential: @escaping @MainActor (NeteaseCredential) async throws -> NeteaseProfile,
-        clearSessionCookies: @escaping @MainActor (NeteaseCredential) -> Void
+        clearSessionCookies: @escaping @MainActor (NeteaseCredential) async throws -> Void
     ) {
         self.validateCredential = validateCredential
         self.clearSessionCookies = clearSessionCookies
@@ -416,9 +418,9 @@ private final class ClosureAccountGatewayAdapter: NSObject, AccountGateway, @unc
 
     func __clearSessionCookies(credential: AuthCredential) async throws {
         let swiftCredential = NeteaseCredential(kmp: credential)
-        await MainActor.run {
-            clearSessionCookies(swiftCredential)
-        }
+        try await Task { @MainActor in
+            try await clearSessionCookies(swiftCredential)
+        }.value
     }
 }
 

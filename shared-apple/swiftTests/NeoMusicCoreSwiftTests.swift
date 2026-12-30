@@ -66,7 +66,8 @@ struct NeoMusicCoreSwiftTests {
             deviceId: "SWIFT-SMOKE-1",
             keyValueStore: nil,
             clock: SystemFeatureClock.shared,
-            networkTypeDebounceMs: 0
+            networkTypeDebounceMs: 0,
+            featureLogger: NoopFeatureLogger.shared
         )
         defer { runtime.close() }
 
@@ -137,7 +138,8 @@ struct NeoMusicCoreSwiftTests {
             deviceId: "SWIFT-COPY-FIX-1",
             keyValueStore: nil,
             clock: SystemFeatureClock.shared,
-            networkTypeDebounceMs: 0
+            networkTypeDebounceMs: 0,
+            featureLogger: NoopFeatureLogger.shared
         )
         defer { runtime.close() }
 

@@ -36,7 +36,8 @@ final class NeteaseMusicClient: Sendable {
             deviceId: transport.deviceID,
             keyValueStore: defaults.map(UserDefaultsKeyValueStoreAdapter.init(defaults:)),
             clock: SystemFeatureClock.shared,
-            networkTypeDebounceMs: debounceMs
+            networkTypeDebounceMs: debounceMs,
+            featureLogger: NoopFeatureLogger.shared
         )
     }
 

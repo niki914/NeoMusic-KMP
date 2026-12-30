@@ -60,6 +60,12 @@ internal suspend fun NeteaseAccountStore.executeCompleteLogin(credential: AuthCr
 
             val previousSession = session
             val saved = SavedSession(profile = candidate, credential = credential)
+            // WHY: purge before persist — a cookie-clear failure aborts login with the old persisted session untouched, instead of committing a new session while predecessor cookies are still live.
+            if (previousSession?.credential?.token != credential.token) {
+                previousSession?.credential?.let { oldCredential ->
+                    accountGateway.clearSessionCookies(oldCredential)
+                }
+            }
             persistSession(saved, replacing = previousSession) { loginId == id && logoutId == null }
             session = saved
             didCommit = true
@@ -74,11 +80,6 @@ internal suspend fun NeteaseAccountStore.executeCompleteLogin(credential: AuthCr
                 }
                 if (previousSession?.profile?.userId != candidate.userId) {
                     runBestEffortCleanup { avatar.clearStorage() }
-                }
-                if (previousSession?.credential?.token != credential.token) {
-                    previousSession?.credential?.let { oldCredential ->
-                        runBestEffortCleanup { accountGateway.clearSessionCookies(oldCredential) }
-                    }
                 }
             }
             avatar.refresh(profile, generation, { generation }, { profile })
@@ -118,7 +119,10 @@ internal suspend fun NeteaseAccountStore.executeCompleteLogin(credential: AuthCr
         } finally {
             if (session?.credential?.token != credential.token) {
                 withContext(NonCancellable) {
-                    accountGateway.clearSessionCookies(credential)
+                    try {
+                        accountGateway.clearSessionCookies(credential)
+                    } catch (_: Throwable) { // githooks:ignore bare-catch candidate-cookie cleanup must not mask the primary login error
+                    }
                 }
             }
             if (loginId == id) {

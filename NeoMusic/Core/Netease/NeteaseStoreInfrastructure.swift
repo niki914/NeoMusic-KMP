@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import OSLog
 @preconcurrency import NeoMusicCore
 import Observation
 import Security
@@ -250,6 +251,30 @@ enum KMPBridge {
 final class SendableBox<T>: @unchecked Sendable {
     let value: T
     init(_ value: T) { self.value = value }
+}
+
+/// Kotlin `FeatureLogger` port backed by Swift `AppLogger` (os_log).
+/// Kotlin call sites decide what to log; this adapter only forwards to the
+/// unified log under the app subsystem so the diagnostics exporter sees it.
+final class AppLoggerFeatureLogger: NSObject, FeatureLogger, @unchecked Sendable {
+    func info(category: String, message: String) {
+        Self.logger(for: category).notice("\(message, privacy: .public)")
+    }
+
+    func error(category: String, message: String) {
+        Self.logger(for: category).error("\(message, privacy: .public)")
+    }
+
+    private static func logger(for category: String) -> Logger {
+        switch category.lowercased() {
+        case "download": AppLogger.download
+        case "account": AppLogger.account
+        case "network": AppLogger.network
+        case "playback": AppLogger.playback
+        case "library": AppLogger.library
+        default: AppLogger.ui
+        }
+    }
 }
 
 final class UserDefaultsKeyValueStoreAdapter: NSObject, KeyValueStore, @unchecked Sendable {

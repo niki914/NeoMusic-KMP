@@ -83,7 +83,7 @@ internal class NeteaseSearchClient(
         val hasMore = moreFlag && items.isNotEmpty()
         return SearchPage(
             groups = listOf(SearchGroup(SearchKind.PLAYLIST, items, hasMore)),
-            nextOffset = offset + parsed.size,
+            nextOffset = offset + raw.size,
             hasMore = hasMore,
         )
     }
@@ -221,8 +221,15 @@ internal class NeteaseSearchClient(
             SearchKind.PLAYLIST -> parsePlaylistResources(result.arr("playlists") ?: result.arr("playLists")) to result.int("playlistCount")
             SearchKind.COMBINED -> emptyList<SearchResource>() to null
         }
-        val next = offset + raw.size
-        val hasMore = raw.isNotEmpty() && (result.bool("hasMore") ?: count?.let { next < it } ?: (raw.size == 30))
+        val rawCount = when (kind) {
+            SearchKind.SONG -> result.arr("songs")?.size ?: 0
+            SearchKind.ARTIST -> result.arr("artists")?.size ?: 0
+            SearchKind.ALBUM -> result.arr("albums")?.size ?: 0
+            SearchKind.PLAYLIST -> (result.arr("playlists") ?: result.arr("playLists"))?.size ?: 0
+            SearchKind.COMBINED -> 0
+        }
+        val next = offset + rawCount
+        val hasMore = raw.isNotEmpty() && (result.bool("hasMore") ?: count?.let { next < it } ?: (rawCount == 30))
         return SearchPage(
             groups = listOf(SearchGroup(kind, uniqueResources(raw), hasMore)),
             nextOffset = next,

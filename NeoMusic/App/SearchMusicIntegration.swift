@@ -73,7 +73,10 @@ final class SearchMusicIntegration {
         model.onOpen = { [weak self] in self?.play($0) }
         model.onRemoveHistory = { [weak self] query in
             guard let self else { return }
-            store?.removeHistory(query); model.history = store?.recent() ?? []
+            Task { @MainActor in
+                await store?.removeHistory(query)
+                model.history = await store?.recent() ?? []
+            }
         }
         store?.onArtworkChange = { [weak self] urls in self?.scheduleArtworkPublish(urls) }
         observeSearch()

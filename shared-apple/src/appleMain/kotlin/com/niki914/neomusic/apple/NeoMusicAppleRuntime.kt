@@ -28,6 +28,8 @@ import com.niki914.neomusic.feature.download.NeteaseDownloadStore
 import com.niki914.neomusic.feature.home.NeteaseHomeStore
 import com.niki914.neomusic.feature.infra.ArtworkCachePort
 import com.niki914.neomusic.feature.infra.FeatureClock
+import com.niki914.neomusic.feature.infra.FeatureLogger
+import com.niki914.neomusic.feature.infra.NoopFeatureLogger
 import com.niki914.neomusic.feature.infra.NetworkPathMonitor
 import com.niki914.neomusic.feature.infra.SystemFeatureClock
 import com.niki914.neomusic.feature.music.NeteaseMusicStore
@@ -170,6 +172,7 @@ class NeoMusicAppleRuntime private constructor(
             keyValueStore: KeyValueStore? = null,
             clock: FeatureClock = SystemFeatureClock,
             networkTypeDebounceMs: Long = NeteaseMusicStore.DEFAULT_NETWORK_TYPE_DEBOUNCE_MS,
+            featureLogger: FeatureLogger = NoopFeatureLogger,
         ): NeoMusicAppleRuntime {
             installKotlinNumberCopyFix()
             paths.ensureParentDirectories()
@@ -269,6 +272,7 @@ class NeoMusicAppleRuntime private constructor(
                 artworkFetcher = artworkFetcher,
                 scope = scope,
                 clock = clock,
+                featureLogger = featureLogger,
             )
             val artistSessionPort = object : RefreshableSessionPort {
                 override suspend fun activate(session: SavedSession?, refresh: Boolean) =

@@ -8,6 +8,7 @@ CONFIG="Release"
 CONFIG_LOWER="release"
 SKIP_KMP=false
 CLEAN_BUILD=false
+VPHONE=false
 OUTPUT_DIR="dist"
 
 EXPECTED_BUNDLE_ID="com.elsterlee.NeoMusic.kmp"
@@ -23,6 +24,7 @@ Options:
   --skip-kmp                       Reuse existing NeoMusicCore.xcframework
   --clean                          Remove .build-ipa/DerivedData and re-run SPM resolution
   --output-dir <dir>               Output directory for IPA (default: dist)
+  --vphone                         Ad-hoc sign the app so vphoned's re-sign keeps its entitlements (incl. keychain-access-groups); output suffix -vphone instead of -unsigned
   -h, --help                       Show this help
 EOF
 }
@@ -64,6 +66,9 @@ while [ "$#" -gt 0 ]; do
       OUTPUT_DIR="$2"
       shift
       ;;
+    --vphone)
+      VPHONE=true
+      ;;
     -h|--help)
       usage
       exit 0
@@ -90,15 +95,16 @@ echo "================================================="
 echo " NeoMusic Unsigned IPA Builder"
 echo " Configuration : $CONFIG"
 echo " Skip KMP      : $SKIP_KMP"
+echo " VPhone channel: $VPHONE"
 echo " Clean build   : $CLEAN_BUILD"
 echo " Output dir    : $OUTPUT_DIR"
 echo "================================================="
 
 if [ "$SKIP_KMP" = false ]; then
-  echo "==> [1/3] Building NeoMusicCore.xcframework (--$CONFIG_LOWER)..."
+  echo "==> [1/4] Building NeoMusicCore.xcframework (--$CONFIG_LOWER)..."
   bash "$ROOT_DIR/scripts/build-apple-xcframework.sh" "--$CONFIG_LOWER"
 else
-  echo "==> [1/3] Skipping KMP build (--skip-kmp)"
+  echo "==> [1/4] Skipping KMP build (--skip-kmp)"
 fi
 
 if [ ! -d "$XCFRAMEWORK_PATH" ]; then
@@ -134,7 +140,7 @@ XCODE_ARGS+=(
   build
 )
 
-echo "==> [2/3] Building NeoMusic.app ($CONFIG / iphoneos)..."
+echo "==> [2/4] Building NeoMusic.app ($CONFIG / iphoneos)..."
 xcodebuild "${XCODE_ARGS[@]}"
 
 APP_PATH="$DERIVED_DATA/Build/Products/${CONFIG}-iphoneos/NeoMusic.app"
@@ -170,15 +176,55 @@ if [ "$WIDGET_BUNDLE_ID" != "$EXPECTED_WIDGET_BUNDLE_ID" ]; then
   exit 1
 fi
 
-OUT_IPA="$OUTPUT_DIR/NeoMusic-${VERSION}-b${BUILD_NUM}-${CONFIG_LOWER}-unsigned.ipa"
+SIGN_STAGE=""
+IPA_SUFFIX="unsigned"
+if [ "$VPHONE" = true ]; then
+  IPA_SUFFIX="vphone"
+  echo "==> [3/4] Ad-hoc signing for vphone (preserves entitlements through vphoned re-sign)..."
+  SIGN_STAGE="$(mktemp -d)"
+  trap 'rm -rf "$SIGN_STAGE"' EXIT
+  # Expand $(AppIdentifierPrefix) to empty for ad-hoc signing: the keychain
+  # group becomes the bare bundle id, matching the application-identifier
+  # an ad-hoc signature carries.
+  python3 - "$ROOT_DIR/NeoMusic/NeoMusic.entitlements" "$SIGN_STAGE/main-entitlements.plist" <<'PY'
+import plistlib, sys
+src, dst = sys.argv[1], sys.argv[2]
+with open(src, "rb") as f:
+    data = plistlib.load(f)
+def expand(value):
+    if isinstance(value, str):
+        return value.replace("$(AppIdentifierPrefix)", "")
+    if isinstance(value, list):
+        return [expand(v) for v in value]
+    if isinstance(value, dict):
+        return {k: expand(v) for k, v in value.items()}
+    return value
+data = {k: expand(v) for k, v in data.items()}
+with open(dst, "wb") as f:
+    plistlib.dump(data, f)
+PY
+  while IFS= read -r framework; do
+    codesign --sign - --force --timestamp=none "$framework"
+  done < <(find "$APP_PATH/Frameworks" -maxdepth 1 -name "*.framework" 2>/dev/null || true)
+  codesign --sign - --force --timestamp=none \
+    --entitlements "$ROOT_DIR/NeoMusicWidget/NeoMusicWidget.entitlements" \
+    "$APP_PATH/PlugIns/NeoMusicWidget.appex"
+  codesign --sign - --force --timestamp=none --identifier "$BUNDLE_ID" \
+    --entitlements "$SIGN_STAGE/main-entitlements.plist" "$APP_PATH"
+  codesign -d --entitlements - "$APP_PATH" 2>/dev/null | grep -A2 -i "keychain-access-groups" || true
+fi
 
-echo "==> [3/3] Packaging unsigned IPA..."
+OUT_IPA="$OUTPUT_DIR/NeoMusic-${VERSION}-b${BUILD_NUM}-${CONFIG_LOWER}-${IPA_SUFFIX}.ipa"
+
+echo "==> [4/4] Packaging $IPA_SUFFIX IPA..."
 STAGING_DIR="$(mktemp -d)"
-trap 'rm -rf "$STAGING_DIR"' EXIT
+trap 'rm -rf "$STAGING_DIR" "$SIGN_STAGE"' EXIT
 
 mkdir -p "$STAGING_DIR/Payload"
 ditto "$APP_PATH" "$STAGING_DIR/Payload/NeoMusic.app"
-find "$STAGING_DIR/Payload/NeoMusic.app" -type d -name "_CodeSignature" -exec rm -rf {} +
+if [ "$VPHONE" = false ]; then
+  find "$STAGING_DIR/Payload/NeoMusic.app" -type d -name "_CodeSignature" -exec rm -rf {} +
+fi
 rm -f "$OUT_IPA"
 
 (

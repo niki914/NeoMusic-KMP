@@ -4,7 +4,7 @@ import com.niki914.neomusic.domain.model.Track
 import com.niki914.neomusic.feature.infra.SessionScope
 import com.niki914.neomusic.feature.persistence.PageCacheStore
 import com.niki914.neomusic.feature.persistence.dto.FeatureJson
-import com.niki914.neomusic.feature.persistence.reducePrefixJson
+import com.niki914.neomusic.feature.persistence.forEachPrefixJson
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 
@@ -66,7 +66,7 @@ internal class ArtistTrackIndex {
         }
         val missingAfterMemory = ids - found.keys
         if (missingAfterMemory.isNotEmpty()) {
-            val matches = pageCache.reducePrefixJson<ArtistPageDto, MutableMap<Long, Track>>(
+            val matches = pageCache.forEachPrefixJson<ArtistPageDto, MutableMap<Long, Track>>(
                 scope = owner,
                 prefix = "artist:",
                 initial = mutableMapOf(),
@@ -86,7 +86,7 @@ internal class ArtistTrackIndex {
         }
         val missingAfterArtists = ids - found.keys
         if (missingAfterArtists.isNotEmpty()) {
-            val matches = pageCache.reducePrefixJson<AlbumPageDto, MutableMap<Long, Track>>(
+            val matches = pageCache.forEachPrefixJson<AlbumPageDto, MutableMap<Long, Track>>(
                 scope = owner,
                 prefix = "album:",
                 initial = mutableMapOf(),

@@ -255,6 +255,34 @@ class NeteaseDownloadCommitTest {
     }
 
     @Test
+    fun waitingEventSetsStateAndStagedMismatchFailsJob() = withTempDirectory { dir ->
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fs = platformFileSystem(dir)
+            val job = stageJob(fs, jobId = "22222222-2222-4222-8222-222222222222")
+                .copy(stagedFilename = null)
+            fs.deleteFile("Transfers/${job.id}.transfer")
+            writeSnapshot(fs, jobs = listOf(job))
+            val transport = FakeDownloadTransport()
+            val store = makeDownloadStore(dir, this, dispatcher, transport = transport)
+            try {
+                store.restore()
+                transport.eventFlow.emit(DownloadTransportEvent.Waiting(job.id))
+                advanceUntilIdle()
+                assertEquals(DownloadState.Waiting, store.currentState.states[12L])
+                transport.eventFlow.emit(DownloadTransportEvent.Staged(job.id, "wrong-name.transfer"))
+                advanceUntilIdle()
+                val state = store.currentState.states[12L]
+                assertTrue(state is DownloadState.Failed && state.message.contains("mismatch"))
+                assertFalse(job.id in store.transferring)
+            } finally {
+                store.waitForProcessing()
+                store.close()
+            }
+        }
+    }
+
+    @Test
     fun pathSanitizationAndArtworkLruEviction() = runTest {
         assertEquals("a_b_c", DownloadPathAndCommit.sanitizeComponent(" a/b:c ", "fallback"))
         assertEquals("fallback", DownloadPathAndCommit.sanitizeComponent("..", "fallback"))
