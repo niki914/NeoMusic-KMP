@@ -143,7 +143,7 @@ Every Sub-Phase is a self-contained, green-verified layer (≤ 3 concurrent work
 
 ### Phase 1C: `:netease-feature` KMP MVI Core + Room KMP Persistence
 - **Goal**: Implement the UI-agnostic shared MVI layer depending strictly on `:music-domain`, backed by Room KMP (`sqlite-bundled`) and atomic JSON persistence.
-- **Status**: Pending
+- **Status**: Done (Verified — 145/145 `:netease-feature` tests green on both JVM and `iosSimulatorArm64` including Room KMP & `.good` JSON cold-restart tests; `:music-domain`, `:netease-protocol`, `:netease-feature`, `:shared-apple` all green; `.githooks` 0 errors/0 warnings; `check-module-boundaries.py` passed; upstream Swift/Xcode files untouched)
 - **Workstreams (≤ 3 parallel workers)**:
   1. Shared KMP `MviStore<Intent, State, Effect>` (mirroring Zafiro's MVI mental model) + Room KMP (`2.7.2`, `sqlite-bundled:2.5.2`) database/entities/DAOs + atomic JSON store + JVM/iOS persistence tests.
   2. MVI Stores Batch 1: Account/Session, Home Feed, Search, Artist/Album Stores + unit tests.
@@ -161,6 +161,8 @@ Every Sub-Phase is a self-contained, green-verified layer (≤ 3 concurrent work
   - `:shared-apple` builds `NeoMusicCore.xcframework` cleanly for `iosArm64` and `iosSimulatorArm64`.
   - `xcodebuild`, `NeoMusicTests`, and `scripts/check-module-boundaries.py` pass cleanly.
   - `./build-ipa.sh` produces unsigned `dist/NeoMusic-*.ipa` ready for side-by-side iPhone acceptance: WebView login -> home feed -> search -> artist/album -> lossless playback via existing `FFmpegAudio` -> synced lyrics -> playlist/favorite mutations -> cold restart persistence.
+- **Deferred Follow-up Note (Upstream vs KMP Decision)**:
+  - **Concurrent album download list jitter ("LRU-like jumping")**: Root cause verified in upstream `NeoMusic/App/DownloadMusicIntegration.swift:375` (`albumsByID` picks the *max* `record.downloadedAt` per album) + `L572` (`addedOrder` derived from that max timestamp) -> `NeoMusic/Core/Library/LibraryRecentAdditions.swift:48-55` (sorts descending by date). Every newly finished track bumps its album to the top while multiple albums download concurrently. Defer decision to Phase 1D / Phase 2 on whether to submit an upstream Swift PR (switch to earliest `downloadedAt` or stable `collection.createdAt`) and/or enforce a stable enqueue/first-completion sort key in Phase 2 Android library projections.
 
 ---
 
