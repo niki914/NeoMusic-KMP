@@ -1622,7 +1622,7 @@
 		};
 		BD7435D2A47674B9E2D3B59B /* XCRemoteSwiftPackageReference "FrontAM" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/Fab1e2000/FrontAM.git";
+			repositoryURL = "https://github.com/niki914/FrontAM.git";
 			requirement = {
 				kind = upToNextMajorVersion;
 				minimumVersion = 0.4.10;
