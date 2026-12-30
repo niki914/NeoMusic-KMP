@@ -923,7 +923,7 @@ final class DownloadedLibraryTests: XCTestCase {
         let list = NeteaseMusicPlaylist(id: 777, title: "List", creator: "Me", creatorID: 42,
                                        artworkURL: nil, trackCount: 4, isFavorites: false, specialType: 0)
         online.playlists = [list]
-        online.apply(.init(playlist: list, songs: [], addedTimes: [:], trackIDs: [301, 302, 303, 304]), persist: false)
+        online.adoptCachedPlaylist(.init(playlist: list, songs: [], addedTimes: [:], trackIDs: [301, 302, 303, 304]), ownerID: 42, revision: online.sessionRevision)
         let app = AppContainer()
         app.playlistLibrary.configurePersistence(url: root.appending(path: "playlists.json"), songs: [])
         let writer = OnlineLibraryIntegration(account: account, container: app)

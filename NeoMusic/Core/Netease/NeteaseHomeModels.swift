@@ -1,4 +1,5 @@
 import Foundation
+@preconcurrency import NeoMusicCore
 
 struct NeteaseDailySnapshot: Codable, Sendable, Identifiable {
     let id: String
@@ -6,9 +7,29 @@ struct NeteaseDailySnapshot: Codable, Sendable, Identifiable {
     let songs: [NeteaseMusicSong]
 
     init(date: String, songs: [NeteaseMusicSong], id: String = UUID().uuidString) {
-        self.id = id; self.date = date; self.songs = songs
+        self.id = id
+        self.date = date
+        self.songs = songs
     }
+
+    internal init(kmp: DailySnapshot) {
+        self.init(
+            date: kmp.date,
+            songs: kmp.tracks.map(NeteaseMusicSong.init(kmp:)),
+            id: kmp.id
+        )
+    }
+
+    internal func toKmp() -> DailySnapshot {
+        DailySnapshot(
+            date: date,
+            tracks: songs.map { $0.toKmp() },
+            id: id
+        )
+    }
+
     enum CodingKeys: String, CodingKey { case id, date, songs }
+
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         date = try values.decode(String.self, forKey: .date)
@@ -24,6 +45,31 @@ struct NeteaseStyleTag: Codable, Sendable, Equatable, Hashable, Identifiable {
     let categoryName: String
 
     var id: String { "\(categoryID):\(tagID)" }
+
+    init(tagID: Int64, tagName: String, categoryID: Int64, categoryName: String) {
+        self.tagID = tagID
+        self.tagName = tagName
+        self.categoryID = categoryID
+        self.categoryName = categoryName
+    }
+
+    internal init(kmp: StyleTag) {
+        self.init(
+            tagID: kmp.tagId,
+            tagName: kmp.tagName,
+            categoryID: kmp.categoryId,
+            categoryName: kmp.categoryName
+        )
+    }
+
+    internal func toKmp() -> StyleTag {
+        StyleTag(
+            tagId: tagID,
+            tagName: tagName,
+            categoryId: categoryID,
+            categoryName: categoryName
+        )
+    }
 }
 
 struct NeteaseStyleCategory: Codable, Sendable, Equatable, Identifiable {
@@ -32,6 +78,28 @@ struct NeteaseStyleCategory: Codable, Sendable, Equatable, Identifiable {
     let tags: [NeteaseStyleTag]
 
     var id: Int64 { categoryID }
+
+    init(categoryID: Int64, categoryName: String, tags: [NeteaseStyleTag]) {
+        self.categoryID = categoryID
+        self.categoryName = categoryName
+        self.tags = tags
+    }
+
+    internal init(kmp: StyleCategory) {
+        self.init(
+            categoryID: kmp.categoryId,
+            categoryName: kmp.categoryName,
+            tags: kmp.tags.map(NeteaseStyleTag.init(kmp:))
+        )
+    }
+
+    internal func toKmp() -> StyleCategory {
+        StyleCategory(
+            categoryId: categoryID,
+            categoryName: categoryName,
+            tags: tags.map { $0.toKmp() }
+        )
+    }
 }
 
 struct NeteaseStyleDailySnapshot: Codable, Sendable, Equatable, Identifiable {
@@ -50,17 +118,77 @@ struct NeteaseStyleDailySnapshot: Codable, Sendable, Equatable, Identifiable {
         self.activeTags = activeTags
         self.songs = songs
     }
+
+    internal init(kmp: StyleDailySnapshot) {
+        self.init(
+            date: kmp.date,
+            activeTags: kmp.activeTags.map(NeteaseStyleTag.init(kmp:)),
+            songs: kmp.tracks.map(NeteaseMusicSong.init(kmp:)),
+            id: kmp.id
+        )
+    }
+
+    internal func toKmp() -> StyleDailySnapshot {
+        StyleDailySnapshot(
+            date: date,
+            activeTags: activeTags.map { $0.toKmp() },
+            tracks: songs.map { $0.toKmp() },
+            id: id
+        )
+    }
 }
 
 enum NeteaseHomeCategory: String, CaseIterable, Codable, Sendable {
     case likedSongs, songRecommendations, recommendedPlaylists, radarPlaylists
     case charts, followedArtists, scenePlaylists, newSongs
+
+    internal init(kmp: HomeCategory) {
+        switch kmp {
+        case .likedSongs: self = .likedSongs
+        case .songRecommendations: self = .songRecommendations
+        case .recommendedPlaylists: self = .recommendedPlaylists
+        case .radarPlaylists: self = .radarPlaylists
+        case .charts: self = .charts
+        case .followedArtists: self = .followedArtists
+        case .scenePlaylists: self = .scenePlaylists
+        case .newSongs: self = .newSongs
+        }
+    }
+
+    internal func toKmp() -> HomeCategory {
+        switch self {
+        case .likedSongs: .likedSongs
+        case .songRecommendations: .songRecommendations
+        case .recommendedPlaylists: .recommendedPlaylists
+        case .radarPlaylists: .radarPlaylists
+        case .charts: .charts
+        case .followedArtists: .followedArtists
+        case .scenePlaylists: .scenePlaylists
+        case .newSongs: .newSongs
+        }
+    }
 }
 
 enum NeteaseHomeShelfKind: String, Codable, Sendable, Equatable {
     case songs
     case covers
     case placeholder
+
+    internal init(kmp: HomeShelfKind) {
+        switch kmp {
+        case .songs: self = .songs
+        case .covers: self = .covers
+        case .placeholder: self = .placeholder
+        }
+    }
+
+    internal func toKmp() -> HomeShelfKind {
+        switch self {
+        case .songs: .songs
+        case .covers: .covers
+        case .placeholder: .placeholder
+        }
+    }
 }
 
 struct NeteaseMemoryPlaylistMeta: Codable, Sendable, Equatable {
@@ -70,6 +198,44 @@ struct NeteaseMemoryPlaylistMeta: Codable, Sendable, Equatable {
     var eyebrow: String? = nil
     var artistsText: String? = nil
     var rawTitle: String? = nil
+
+    init(
+        year: Int?,
+        month: Int?,
+        isAnnual: Bool = false,
+        eyebrow: String? = nil,
+        artistsText: String? = nil,
+        rawTitle: String? = nil
+    ) {
+        self.year = year
+        self.month = month
+        self.isAnnual = isAnnual
+        self.eyebrow = eyebrow
+        self.artistsText = artistsText
+        self.rawTitle = rawTitle
+    }
+
+    internal init(kmp: MemoryPlaylistMeta) {
+        self.init(
+            year: kmp.year?.intValue,
+            month: kmp.month?.intValue,
+            isAnnual: kmp.isAnnual,
+            eyebrow: kmp.eyebrow,
+            artistsText: kmp.artistsText,
+            rawTitle: kmp.rawTitle
+        )
+    }
+
+    internal func toKmp() -> MemoryPlaylistMeta {
+        MemoryPlaylistMeta(
+            year: year.map { KotlinInt(int: Int32($0)) },
+            month: month.map { KotlinInt(int: Int32($0)) },
+            isAnnual: isAnnual,
+            eyebrow: eyebrow,
+            artistsText: artistsText,
+            rawTitle: rawTitle
+        )
+    }
 }
 
 enum NeteaseMemoryPlaylist {
@@ -133,39 +299,6 @@ enum NeteaseMemoryPlaylist {
         }
     }
 
-    private static let chineseMonths: [(String, Int)] = [
-        ("十二", 12), ("十一", 11), ("十", 10),
-        ("九", 9), ("八", 8), ("七", 7), ("六", 6),
-        ("五", 5), ("四", 4), ("三", 3), ("二", 2), ("一", 1)
-    ]
-
-    private static let englishMonths: [(String, Int)] = [
-        ("january", 1), ("february", 2), ("march", 3), ("april", 4),
-        ("may", 5), ("june", 6), ("july", 7), ("august", 8),
-        ("september", 9), ("october", 10), ("november", 11), ("december", 12),
-        ("jan", 1), ("feb", 2), ("mar", 3), ("apr", 4),
-        ("jun", 6), ("jul", 7), ("aug", 8), ("sep", 9), ("sept", 9),
-        ("oct", 10), ("nov", 11), ("dec", 12)
-    ]
-
-    static func chineseMonthName(_ month: Int) -> String? {
-        switch month {
-        case 1: "一月"
-        case 2: "二月"
-        case 3: "三月"
-        case 4: "四月"
-        case 5: "五月"
-        case 6: "六月"
-        case 7: "七月"
-        case 8: "八月"
-        case 9: "九月"
-        case 10: "十月"
-        case 11: "十一月"
-        case 12: "十二月"
-        default: nil
-        }
-    }
-
     static func englishMonthAbbreviation(_ month: Int) -> String? {
         switch month {
         case 1: "Jan"
@@ -189,8 +322,7 @@ enum NeteaseMemoryPlaylist {
     }
 
     static func conciseTitle(rawTitle: String, creator: String) -> String? {
-        guard let descriptor = parseDescriptor(rawTitle: rawTitle, creator: creator) else { return nil }
-        return descriptor.title
+        parseDescriptor(rawTitle: rawTitle, creator: creator)?.title
     }
 
     static func parseDescriptor(
@@ -202,354 +334,98 @@ enum NeteaseMemoryPlaylist {
         updateFrequency: String? = nil,
         artistsFallback: [String] = []
     ) -> Descriptor? {
-        let trimmedTitle = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedCreator = creator.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matchesBlock = blockCode == Self.blockCode
-        let matchesCreator = isMemoryCreator(trimmedCreator)
-        let matchesTitlePattern = matchesMemoryTitlePattern(trimmedTitle)
-        guard matchesBlock || matchesCreator || meta != nil || matchesTitlePattern else {
+        guard let kmp = AppleBridgeHelpers.shared.parseMemoryPlaylistDescriptor(
+            rawTitle: rawTitle,
+            creator: creator,
+            blockCode: blockCode,
+            meta: meta?.toKmp(),
+            description: description,
+            updateFrequency: updateFrequency,
+            artistsFallback: artistsFallback
+        ) else {
             return nil
         }
-
-        let sourceCandidates = [trimmedTitle, meta?.rawTitle ?? ""]
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-
-        var parsedYear: Int?
-        var parsedMonth: Int?
-        var parsedAnnual = false
-
-        for candidate in sourceCandidates {
-            if candidate.contains("年度") || candidate.contains("年报") { parsedAnnual = true }
-            if parsedYear == nil { parsedYear = extractYear(from: candidate) }
-        }
-        if !parsedAnnual {
-            for candidate in sourceCandidates {
-                if parsedMonth == nil { parsedMonth = extractMonth(from: candidate) }
-            }
-        }
-
-        if parsedYear == nil { parsedYear = meta?.year }
-        if !parsedAnnual, parsedMonth == nil, meta?.isAnnual == true { parsedAnnual = true }
-        if !parsedAnnual, parsedMonth == nil { parsedMonth = meta?.month }
-
-        let trimmedDescription = (description ?? "")
-            .replacingOccurrences(of: "\r\n", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if parsedYear == nil, !trimmedDescription.isEmpty {
-            parsedYear = extractYear(from: trimmedDescription)
-        }
-        if !parsedAnnual, parsedMonth == nil, !trimmedDescription.isEmpty,
-           trimmedDescription.contains("年度") || trimmedDescription.contains("年报") {
-            parsedAnnual = true
-        }
-        if !parsedAnnual, parsedMonth == nil, !trimmedDescription.isEmpty {
-            parsedMonth = extractMonth(from: trimmedDescription, allowEnglish: false)
-        }
-
         let period: Period
-        if parsedAnnual, let year = parsedYear {
-            period = .annual(year: year)
-        } else if let month = parsedMonth, (1...12).contains(month) {
-            period = .monthly(year: parsedYear, month: month)
-        } else if let year = parsedYear, (matchesBlock || matchesCreator || matchesTitlePattern) {
-            period = .annual(year: year)
-        } else {
+        switch kmp.period.kind {
+        case "monthly":
+            period = .monthly(year: kmp.period.year?.intValue, month: kmp.period.month?.intValue ?? 1)
+        case "annual":
+            period = .annual(year: kmp.period.year?.intValue ?? 0)
+        default:
             period = .footprint
         }
-
-        let title: String
-        switch period {
-        case .monthly(_, let month):
-            title = (chineseMonthName(month) ?? "\(month)月") + "歌单"
-        case .annual(let year):
-            let cleanedAnnual = cleanedBarSuffix(trimmedTitle)
-            if cleanedAnnual.contains("\(year)") && (cleanedAnnual.contains("年度") || cleanedAnnual.contains("年报")) {
-                title = cleanedAnnual
-            } else if cleanedAnnual.contains("年度") || cleanedAnnual.contains("年报") {
-                title = "\(year)\(cleanedAnnual)"
-            } else {
-                title = "\(year)年度报告歌单"
-            }
-        case .footprint:
-            let candidate = cleanedBarSuffix(trimmedTitle)
-            title = candidate.isEmpty ? defaultEyebrow : candidate
-        }
-
-        let eyebrow: String = {
-            if let value = meta?.eyebrow?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
-                return value
-            }
-            return defaultEyebrow
-        }()
-
-        let artistsText: String = {
-            if let value = meta?.artistsText?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
-                return value
-            }
-            let cleaned = artistsFallback
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-            return cleaned.prefix(4).joined(separator: "、")
-        }()
-
-        let byline: String = {
-            switch period {
-            case .monthly(let year, _):
-                if let year { return "\(year)年 · \(creatorName)" }
-                return creatorName
-            case .annual, .footprint:
-                return creatorName
-            }
-        }()
-
-        let cadence: String? = {
-            let explicit = updateFrequency?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return explicit.isEmpty ? nil : explicit
-        }()
-
-        let updateCaption: String? = {
-            if !trimmedDescription.isEmpty {
-                let boilerplateMarkers = ["，基于你的月度听歌数据", ",基于你的月度听歌数据", "，基于你的听歌数据", ",基于你的听歌数据"]
-                for marker in boilerplateMarkers {
-                    if let range = trimmedDescription.range(of: marker) {
-                        let prefix = String(trimmedDescription[..<range.lowerBound])
-                            .trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !prefix.isEmpty {
-                            if let cadence { return "\(prefix) · \(cadence)" }
-                            return prefix
-                        }
-                    }
-                }
-                if let cadence, !trimmedDescription.contains(cadence), trimmedDescription.count + cadence.count <= 26 {
-                    return "\(trimmedDescription) · \(cadence)"
-                }
-                return trimmedDescription
-            }
-            if let cadence { return cadence }
-            switch period {
-            case .monthly(let year, let month):
-                return year.map { "\($0)年\(month)月听歌足迹" } ?? "月度听歌足迹"
-            case .annual(let year):
-                return "\(year)年度听歌足迹"
-            case .footprint:
-                return nil
-            }
-        }()
-
         return Descriptor(
             period: period,
-            title: title,
-            eyebrow: eyebrow,
-            artistsText: artistsText,
-            byline: byline,
-            updateCaption: updateCaption
+            title: kmp.title,
+            eyebrow: kmp.eyebrow,
+            artistsText: kmp.artistsText,
+            byline: kmp.byline,
+            updateCaption: kmp.updateCaption
         )
-    }
-
-    private static func matchesMemoryTitlePattern(_ title: String) -> Bool {
-        guard !title.isEmpty else { return false }
-        if title.contains("年度报告歌单") { return true }
-        let isBar: (Character) -> Bool = { $0 == "|" || $0 == "｜" }
-        guard let first = title.firstIndex(where: isBar) else { return false }
-        let left = title[..<first].trimmingCharacters(in: .whitespacesAndNewlines)
-        let last = title.lastIndex(where: isBar) ?? first
-        let right = title[title.index(after: last)...].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard extractYear(from: left) != nil else { return false }
-        return right.hasSuffix("月歌单") || right.contains("年度报告")
-    }
-
-    private static func cleanedBarSuffix(_ title: String) -> String {
-        let isBar: (Character) -> Bool = { $0 == "|" || $0 == "｜" }
-        guard let first = title.firstIndex(where: isBar) else { return title }
-        let left = title[..<first].trimmingCharacters(in: .whitespacesAndNewlines)
-        let last = title.lastIndex(where: isBar) ?? first
-        let right = title[title.index(after: last)...].trimmingCharacters(in: .whitespacesAndNewlines)
-        if !right.isEmpty { return right }
-        return left
-    }
-
-    static func extractYear(from text: String) -> Int? {
-        guard !text.isEmpty else { return nil }
-        let ns = text as NSString
-        let fullRange = NSRange(location: 0, length: ns.length)
-        if let regex = try? NSRegularExpression(pattern: #"(?<!\d)(20[1-9]\d)(?!\d)"#),
-           let match = regex.firstMatch(in: text, range: fullRange),
-           let value = Int(ns.substring(with: match.range(at: 1))) {
-            return value
-        }
-        if let regex = try? NSRegularExpression(pattern: #"(?<![\d歌伴道立满逾超近达])(1[3-9]|[23]\d)\s*年(?![代龄华纪轻少前内后间来])"#),
-           let match = regex.firstMatch(in: text, range: fullRange),
-           let short = Int(ns.substring(with: match.range(at: 1))) {
-            return 2000 + short
-        }
-        return nil
-    }
-
-    static func extractMonth(from text: String, allowEnglish: Bool = true) -> Int? {
-        guard !text.isEmpty else { return nil }
-        for (token, number) in chineseMonths {
-            if text.contains("\(token)月") {
-                return number
-            }
-        }
-        let ns = text as NSString
-        let fullRange = NSRange(location: 0, length: ns.length)
-        if let regex = try? NSRegularExpression(pattern: #"(?<!\d)(1[0-2]|0?[1-9])\s*月"#),
-           let match = regex.firstMatch(in: text, range: fullRange),
-           let value = Int(ns.substring(with: match.range(at: 1))),
-           (1...12).contains(value) {
-            return value
-        }
-        if let regex = try? NSRegularExpression(pattern: #"(?<!\d)20[1-9]\d[-/.](1[0-2]|0?[1-9])(?!\d)"#),
-           let match = regex.firstMatch(in: text, range: fullRange),
-           let value = Int(ns.substring(with: match.range(at: 1))),
-           (1...12).contains(value) {
-            return value
-        }
-        guard allowEnglish, !text.contains("://") else { return nil }
-        let lowered = text.lowercased()
-        let words = lowered.split { !$0.isLetter && !$0.isNumber }
-        for word in words {
-            if word == "may", words.count > 1, extractYear(from: text) == nil { continue }
-            if let match = englishMonths.first(where: { $0.0 == word }) {
-                return match.1
-            }
-        }
-        return nil
     }
 }
 
 enum NeteaseBrandText {
-    private static let legacyBrands = ["网易云音乐", "云音乐"]
-    private static let replacementBrand = "NeoMusic"
-
     static func display(_ text: String) -> String {
-        guard text.contains("云音乐") else { return text }
-        var result = ""
-        result.reserveCapacity(text.count + 8)
-        var cursor = text.startIndex
-
-        while cursor < text.endIndex {
-            var earliestRange: Range<String.Index>?
-            for token in legacyBrands {
-                if let range = text.range(of: token, range: cursor..<text.endIndex) {
-                    if let current = earliestRange {
-                        if range.lowerBound < current.lowerBound
-                            || (range.lowerBound == current.lowerBound && range.upperBound > current.upperBound) {
-                            earliestRange = range
-                        }
-                    } else {
-                        earliestRange = range
-                    }
-                }
-            }
-            guard let match = earliestRange else { break }
-
-            result.append(contentsOf: text[cursor..<match.lowerBound])
-
-            if let prev = result.last, (prev.isLetter || prev.isNumber) {
-                result.append(" ")
-            }
-            result.append(replacementBrand)
-            if match.upperBound < text.endIndex {
-                let next = text[match.upperBound]
-                if next.isLetter || next.isNumber {
-                    result.append(" ")
-                }
-            }
-            cursor = match.upperBound
-        }
-
-        if cursor < text.endIndex {
-            result.append(contentsOf: text[cursor..<text.endIndex])
-        }
-        return result
+        AppleBridgeHelpers.shared.formatBrandText(text: text)
     }
 }
 
 enum NeteasePlaylistTitle {
-    private static let editorialCreators: Set<String> = [
-        "网易云音乐",
-        "云音乐官方歌单", "云音乐私人雷达", "云音乐VIP", "云音乐游戏酱",
-        "云音乐电音星球", "云音乐运动星球", "云音乐古典星球", "云音乐KPOP星球",
-        "NeoMusic", "NeoMusic 官方歌单", "NeoMusic 私人雷达", "NeoMusic VIP",
-        NeteaseMemoryPlaylist.creatorName
-    ]
-
-    private static let listeningVerbs: Set<Character> = ["听", "聽"]
-    private static let middleDots: Set<Character> = ["·", "・", "•", "∙", "･", "⋅"]
-
-    static func isEditorialCreator(_ creator: String) -> Bool {
-        let trimmed = creator.trimmingCharacters(in: .whitespacesAndNewlines)
-        if editorialCreators.contains(trimmed) { return true }
-        return trimmed.hasPrefix("云音乐") || trimmed.hasPrefix("NeoMusic ") || trimmed == "NeoMusic"
-    }
-
     static func stripListeningDotPrefix(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = trimmed.first, listeningVerbs.contains(first) else { return raw }
-        var cursor = trimmed.index(after: trimmed.startIndex)
-        while cursor < trimmed.endIndex, trimmed[cursor].isWhitespace {
-            cursor = trimmed.index(after: cursor)
-        }
-        guard cursor < trimmed.endIndex, middleDots.contains(trimmed[cursor]) else { return raw }
-        while cursor < trimmed.endIndex, middleDots.contains(trimmed[cursor]) || trimmed[cursor].isWhitespace {
-            cursor = trimmed.index(after: cursor)
-        }
-        let remainder = trimmed[cursor...].trimmingCharacters(in: .whitespacesAndNewlines)
-        return remainder.isEmpty ? raw : remainder
-    }
-
-    static func hasListeningDotPrefix(_ raw: String) -> Bool {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        return stripListeningDotPrefix(trimmed) != trimmed
+        AppleBridgeHelpers.shared.stripListeningDotPrefix(raw: raw)
     }
 
     static func display(_ title: String, creator: String, category: @autoclosure () -> NeteaseHomeCategory?) -> String {
-        if let memoryTitle = NeteaseMemoryPlaylist.conciseTitle(rawTitle: title, creator: creator) {
-            return NeteaseBrandText.display(memoryTitle)
-        }
-        let isBar: (Character) -> Bool = { $0 == "|" || $0 == "｜" }
-        guard let first = title.firstIndex(where: isBar) else {
-            return NeteaseBrandText.display(stripListeningDotPrefix(title))
-        }
-        let left = title[..<first].trimmingCharacters(in: .whitespacesAndNewlines)
-        let last = title.lastIndex(where: isBar) ?? first
-        let right = title[title.index(after: last)...].trimmingCharacters(in: .whitespacesAndNewlines)
-        let leftHasPrefix = hasListeningDotPrefix(left)
-        let rightHasPrefix = hasListeningDotPrefix(right)
-        let source = category()
-        guard source == .radarPlaylists || source == .scenePlaylists || isEditorialCreator(creator) || leftHasPrefix || rightHasPrefix else {
-            return NeteaseBrandText.display(stripListeningDotPrefix(title))
-        }
-        let resolved: String
-        if left.isEmpty {
-            resolved = right.isEmpty ? stripListeningDotPrefix(title) : stripListeningDotPrefix(right)
-        } else if right.isEmpty {
-            resolved = stripListeningDotPrefix(left)
-        } else if right.hasSuffix("雷达") || right == "每日推荐" {
-            resolved = stripListeningDotPrefix(right)
-        } else if source == .radarPlaylists && !left.hasSuffix("雷达") {
-            resolved = stripListeningDotPrefix(right)
-        } else if !leftHasPrefix && rightHasPrefix {
-            resolved = stripListeningDotPrefix(right)
-        } else {
-            resolved = stripListeningDotPrefix(left)
-        }
-        return NeteaseBrandText.display(resolved)
+        AppleBridgeHelpers.shared.formatPlaylistTitle(
+            name: title,
+            nickname: creator,
+            isFavorite: false,
+            category: category()?.toKmp()
+        )
     }
 }
 
 enum NeteaseHomeQuickAction: String, CaseIterable, Sendable {
     case dailySongs, styleDailySongs, hotSongs, heartMode, privateRadar, privateRoaming, similarSongs
+
+    internal init(kmp: NeoMusicCore.HomeQuickAction) {
+        switch kmp {
+        case .dailySongs: self = .dailySongs
+        case .styleDailySongs: self = .styleDailySongs
+        case .hotSongs: self = .hotSongs
+        case .heartMode: self = .heartMode
+        case .privateRadar: self = .privateRadar
+        case .privateRoaming: self = .privateRoaming
+        case .similarSongs: self = .similarSongs
+        }
+    }
+
+    internal func toKmp() -> NeoMusicCore.HomeQuickAction {
+        switch self {
+        case .dailySongs: .dailySongs
+        case .styleDailySongs: .styleDailySongs
+        case .hotSongs: .hotSongs
+        case .heartMode: .heartMode
+        case .privateRadar: .privateRadar
+        case .privateRoaming: .privateRoaming
+        case .similarSongs: .similarSongs
+        }
+    }
 }
 
 enum NeteaseHomeQuickActionState: Equatable, Sendable {
     case loading
     case failed(String)
+
+    internal init(kmp: any NeoMusicCore.HomeQuickActionState) {
+        switch onEnum(of: kmp) {
+        case .loading:
+            self = .loading
+        case .failed(let failed):
+            self = .failed(failed.message)
+        }
+    }
 }
 
 enum NeteaseHomeQuickActionResult: Sendable {
@@ -558,11 +434,29 @@ enum NeteaseHomeQuickActionResult: Sendable {
     case playlist(NeteaseMusicPlaylist)
     case songs([NeteaseMusicSong])
     case roaming(id: UUID, songs: [NeteaseMusicSong])
+
+    internal init(kmp: any HomeQuickActionResult, registerRoamingID: ((UUID, String) -> Void)? = nil) {
+        switch onEnum(of: kmp) {
+        case .daily(let daily):
+            self = .daily(NeteaseDailySnapshot(kmp: daily.snapshot))
+        case .styleDaily(let styleDaily):
+            self = .styleDaily(NeteaseStyleDailySnapshot(kmp: styleDaily.snapshot))
+        case .playlistItem(let item):
+            self = .playlist(NeteaseMusicPlaylist(kmp: item.playlist))
+        case .tracks(let tracks):
+            self = .songs(tracks.tracks.map(NeteaseMusicSong.init(kmp:)))
+        case .roaming(let roaming):
+            let uuid = KMPBridge.uuid(fromString: roaming.id)
+            registerRoamingID?(uuid, roaming.id)
+            self = .roaming(id: uuid, songs: roaming.tracks.map(NeteaseMusicSong.init(kmp:)))
+        }
+    }
 }
 
 enum NeteaseHomeActionError: LocalizedError {
     case loginRequired, noLikedSongs, noFavoritePlaylist, noCurrentOnlineSong, noRadar, noHotChart, emptySongs
     case requestFailed(String)
+
     var errorDescription: String? {
         switch self {
         case .loginRequired: "请先登录网易云音乐。"

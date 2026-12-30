@@ -22,6 +22,7 @@ class NeteasePlaybackReportStore(
     private val lockRegistryMutex = Mutex()
     private val ownerMutexes = mutableMapOf<Long, Mutex>()
 
+    @Throws(Exception::class)
     suspend fun loadForFlush(
         ownerId: Long,
         promoteDraft: Boolean = false,
@@ -47,6 +48,7 @@ class NeteasePlaybackReportStore(
         envelope.pending.map { it.toDomain() }
     }
 
+    @Throws(Exception::class)
     suspend fun append(
         entry: PendingPlaybackReport,
         nowMs: Long = clock.nowEpochMillis(),
@@ -64,6 +66,7 @@ class NeteasePlaybackReportStore(
         writeEnvelope(entry.ownerId, pruned.copy(pending = nextPending))
     }
 
+    @Throws(Exception::class)
     suspend fun remove(
         id: String,
         ownerId: Long,
@@ -78,6 +81,7 @@ class NeteasePlaybackReportStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun saveDraft(
         draft: PendingPlaybackReport?,
         ownerId: Long,
@@ -88,6 +92,7 @@ class NeteasePlaybackReportStore(
         writeEnvelope(ownerId, pruned.copy(draft = nextDraft))
     }
 
+    @Throws(Exception::class)
     suspend fun removeAll(ownerId: Long) = mutexFor(ownerId).withLock {
         storeFor(ownerId).delete()
     }

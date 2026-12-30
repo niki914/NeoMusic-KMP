@@ -13,6 +13,7 @@ import kotlinx.serialization.encodeToString
 class DailyHistoryStore(
     private val fs: PlatformFileSystem,
 ) {
+    @Throws(Exception::class)
     suspend fun save(userId: Long, snapshot: DailySnapshot) {
         require(userId > 0L) { "userId must be positive: $userId" }
         require(AsiaShanghaiCalendar.isValidDailySnapshotKey(snapshot.id)) {
@@ -22,6 +23,7 @@ class DailyHistoryStore(
         store.writeText(FeatureJson.encodeToString(snapshot.toDto()))
     }
 
+    @Throws(Exception::class)
     suspend fun load(userId: Long, snapshotId: String): DailySnapshot? {
         if (userId <= 0L || !AsiaShanghaiCalendar.isValidDailySnapshotKey(snapshotId)) {
             return null
@@ -37,6 +39,7 @@ class DailyHistoryStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun deleteAll(userId: Long) {
         if (userId <= 0L) return
         fs.deleteRecursively("$HISTORY_DIR/$userId")

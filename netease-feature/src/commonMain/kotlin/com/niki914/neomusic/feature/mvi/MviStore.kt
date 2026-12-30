@@ -57,6 +57,7 @@ abstract class MviStore<Intent : Any, State : Any, Effect : Any>(
         }
     }
 
+    @Throws(Exception::class)
     protected abstract suspend fun handleIntent(intent: Intent)
 
     protected open fun onError(error: Throwable) {}

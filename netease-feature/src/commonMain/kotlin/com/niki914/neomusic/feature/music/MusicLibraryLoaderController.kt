@@ -5,6 +5,7 @@ import com.niki914.neomusic.domain.model.AuthCredential
 import com.niki914.neomusic.domain.model.DomainError
 import com.niki914.neomusic.domain.model.Playlist
 import com.niki914.neomusic.domain.model.PlaylistDetail
+import com.niki914.neomusic.domain.model.PlaylistWriteFailure
 import com.niki914.neomusic.domain.model.Track
 import com.niki914.neomusic.feature.infra.ArtworkDemand
 import com.niki914.neomusic.feature.infra.ArtworkPrefetchLimits
@@ -247,6 +248,24 @@ internal class MusicLibraryLoaderController(
         val cached = runAuthorizedValue { persistence.loadPlaylist(cacheScope, id) } as PlaylistDetail?
         if (!restoredPlaylists.add(id)) return
         if (cached != null) apply(cached, persist = false, favoriteRead = read)
+    }
+
+    suspend fun prepareEditingTracks(id: Long): List<Long> {
+        restorePlaylist(id)
+        details[id]?.trackIds?.let { return it }
+        val loaded = load(id, PlaylistLoadMode.REFRESH)
+        val ids = details[id]?.trackIds
+        if (!loaded || ids == null) {
+            throw PlaylistWriteFailure.Message("请联网载入一次歌单后再编辑。")
+        }
+        return ids
+    }
+
+    fun adoptCachedPlaylist(detail: PlaylistDetail, ownerId: Long) {
+        val id = detail.playlist.id
+        if (ownerId != userIdProvider() || details[id] != null || detailTasks[id] != null) return
+        restoredPlaylists.add(id)
+        apply(detail, persist = false)
     }
 
     fun apply(incoming: PlaylistDetail, persist: Boolean = true, favoriteRead: Int? = null) {

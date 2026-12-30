@@ -31,6 +31,8 @@ kotlin {
             api(project(":netease-feature"))
             implementation(project(":netease-protocol"))
             implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.kotlinx.serialization.json)
+            implementation(libs.ktor.client.core)
         }
 
         commonTest.dependencies {
@@ -44,4 +46,16 @@ skie {
     analytics {
         enabled.set(false)
     }
+}
+
+tasks.register<Sync>("syncNeoMusicCoreDebugXCFramework") {
+    dependsOn("assembleNeoMusicCoreDebugXCFramework")
+    from(layout.buildDirectory.dir("XCFrameworks/debug/NeoMusicCore.xcframework"))
+    into(layout.buildDirectory.dir("XCFrameworks/NeoMusicCore.xcframework"))
+}
+
+tasks.register<Sync>("syncNeoMusicCoreReleaseXCFramework") {
+    dependsOn("assembleNeoMusicCoreReleaseXCFramework")
+    from(layout.buildDirectory.dir("XCFrameworks/release/NeoMusicCore.xcframework"))
+    into(layout.buildDirectory.dir("XCFrameworks/NeoMusicCore.xcframework"))
 }

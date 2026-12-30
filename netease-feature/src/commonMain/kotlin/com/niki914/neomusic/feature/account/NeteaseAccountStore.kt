@@ -132,6 +132,7 @@ class NeteaseAccountStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun restore() {
         logoutJob?.let { activeLogout ->
             awaitIgnoringFailure(activeLogout)
@@ -152,6 +153,7 @@ class NeteaseAccountStore(
         validate(restoring = true)
     }
 
+    @Throws(Exception::class)
     suspend fun restoreCachedContent() {
         if (hasRestored || isAuthenticating || !currentCoroutineContext().isActive) return
         logoutJob?.let { activeLogout ->
@@ -165,12 +167,14 @@ class NeteaseAccountStore(
         validate(restoring = true, refreshContent = false, validateSession = false)
     }
 
+    @Throws(Exception::class)
     suspend fun resumeRestoredDownloads() {
         if (!hasRestored || isAuthenticating || logoutJob != null || !currentCoroutineContext().isActive) return
         downloads?.activate(session)
         syncState()
     }
 
+    @Throws(Exception::class)
     suspend fun restoreHomeCachedContent() {
         if ((!hasRestored && !canRestorePublicHome()) || isAuthenticating || !currentCoroutineContext().isActive) return
         logoutJob?.let { activeLogout ->
@@ -180,6 +184,7 @@ class NeteaseAccountStore(
         validate(restoring = false, validateSession = false)
     }
 
+    @Throws(Exception::class)
     suspend fun revalidate(refreshHome: Boolean = true) {
         logoutJob?.let { activeLogout ->
             awaitIgnoringFailure(activeLogout)
@@ -208,15 +213,18 @@ class NeteaseAccountStore(
         validate(restoring = false, refreshHome = refreshHome)
     }
 
+    @Throws(Exception::class)
     suspend fun recheckAuthentication() {
         if (session == null || logoutJob != null || isAuthenticating || !currentCoroutineContext().isActive) return
         validate(restoring = false, refreshContent = false)
     }
 
+    @Throws(Exception::class)
     suspend fun completeLogin(credential: AuthCredential) {
         executeCompleteLogin(credential)
     }
 
+    @Throws(Exception::class)
     suspend fun logout() {
         executeLogout()
     }

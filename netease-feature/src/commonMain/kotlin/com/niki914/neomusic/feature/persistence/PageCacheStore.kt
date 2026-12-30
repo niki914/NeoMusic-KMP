@@ -15,11 +15,17 @@ object PageCacheNamespaces {
 }
 
 interface PageCacheStore {
+    @Throws(Exception::class)
     suspend fun loadRaw(scope: String, key: String): ByteArray?
+    @Throws(Exception::class)
     suspend fun loadRawBatch(scope: String, keys: Collection<String>): Map<String, ByteArray>
+    @Throws(Exception::class)
     suspend fun saveRaw(scope: String, key: String, payload: ByteArray)
+    @Throws(Exception::class)
     suspend fun scanPrefixRaw(scope: String, prefix: String): List<Pair<String, ByteArray>>
+    @Throws(Exception::class)
     suspend fun remove(scope: String, key: String)
+    @Throws(Exception::class)
     suspend fun removeAll(scope: String)
 }
 

@@ -4,22 +4,13 @@ import com.niki914.neomusic.domain.gateway.CatalogGateway
 import com.niki914.neomusic.domain.gateway.LyricsGateway
 import com.niki914.neomusic.domain.gateway.PlaybackGateway
 import com.niki914.neomusic.domain.gateway.PlaylistWriteGateway
-import com.niki914.neomusic.domain.model.AudioQuality
-import com.niki914.neomusic.domain.model.AuthCredential
-import com.niki914.neomusic.domain.model.DomainError
-import com.niki914.neomusic.domain.model.PlaybackReportEndReason
-import com.niki914.neomusic.domain.model.PlaybackReportSource
-import com.niki914.neomusic.domain.model.PlaybackStream
-import com.niki914.neomusic.domain.model.PlaylistChange
-import com.niki914.neomusic.domain.model.PlaylistDetail
-import com.niki914.neomusic.domain.model.RawLyrics
-import com.niki914.neomusic.domain.model.SavedSession
-import com.niki914.neomusic.domain.model.Track
+import com.niki914.neomusic.domain.model.*
 import com.niki914.neomusic.feature.account.MusicSessionPort
 import com.niki914.neomusic.feature.cache.NeteasePlaybackReportStore
 import com.niki914.neomusic.feature.cache.OnlineAudioCacheStore
 import com.niki914.neomusic.feature.cache.OnlineStreamCachePlan
 import com.niki914.neomusic.feature.infra.ArtworkCachePort
+import com.niki914.neomusic.feature.infra.ArtworkDemand
 import com.niki914.neomusic.feature.infra.FeatureClock
 import com.niki914.neomusic.feature.infra.NetworkPathMonitor
 import com.niki914.neomusic.feature.infra.RandomUuidGenerator
@@ -181,68 +172,54 @@ class NeteaseMusicStore(
 
     override suspend fun refreshAfterLogin() = refresh(force = false)
 
-    suspend fun invalidate(preserveDiskState: Boolean = false) {
+    @Throws(Exception::class) suspend fun invalidate(preserveDiskState: Boolean = false) {
         resetSession(preserveDiskOwner = if (preserveDiskState) userId else null)
     }
-
-    suspend fun loadPreferences() = networkPrefs.loadPreferences()
-    suspend fun setWifiQuality(quality: AudioQuality) = networkPrefs.setWifiQuality(quality)
-    suspend fun setCellularQuality(quality: AudioQuality) = networkPrefs.setCellularQuality(quality)
-    fun applyMonitoredNetworkPath(isOffline: Boolean, isCellular: Boolean?) =
-        networkPrefs.applyMonitoredNetworkPath(isOffline, isCellular)
-
+    @Throws(Exception::class) suspend fun loadPreferences() = networkPrefs.loadPreferences()
+    @Throws(Exception::class) suspend fun setWifiQuality(quality: AudioQuality) = networkPrefs.setWifiQuality(quality)
+    @Throws(Exception::class) suspend fun setCellularQuality(quality: AudioQuality) = networkPrefs.setCellularQuality(quality)
+    fun applyMonitoredNetworkPath(isOffline: Boolean, isCellular: Boolean?) = networkPrefs.applyMonitoredNetworkPath(isOffline, isCellular)
     fun knownFavorite(trackId: Long): Boolean? = favorites.knownFavorite(userId, trackId, currentState.likedIds)
     fun hasReceivedPlaylistPage(id: Long): Boolean = loader.hasReceivedPlaylistPage(id)
     fun hasMorePlaylist(id: Long): Boolean = loader.hasMorePlaylist(id)
     fun playlistTotalCount(id: Long): Int = loader.playlistTotalCount(id)
     fun fullTrackIds(id: Long): List<Long>? = loader.details[id]?.trackIds
     fun loadedPlaylistCover(id: Long): String? = loader.details[id]?.displayArtworkUrl(isChart = false)
+    fun requestArtwork(urls: List<String>, notifyCached: Boolean = true, demand: ArtworkDemand = ArtworkDemand.STANDARD) = artworkLoader.request(urls, notifyCached, demand)
 
-    suspend fun refresh(force: Boolean = false) = loader.refresh(force)
-    suspend fun loadFavorites(force: Boolean = false) = loader.loadFavorites(force)
-    suspend fun loadFavoritesPreview(force: Boolean = false): Long? = loader.loadFavoritesPreview(force)
-    suspend fun loadPlaylist(id: Long, force: Boolean = false) = loader.loadPlaylist(id, force)
-    suspend fun loadMorePlaylist(id: Long) = loader.loadMorePlaylist(id)
-    suspend fun completePlaylist(id: Long): Boolean = loader.completePlaylist(id)
-    suspend fun resolveReferencedTracks(ids: Set<Long>): List<Track> = loader.resolveReferencedTracks(ids)
-    suspend fun restoreCachedTracks(ids: Set<Long>): List<Track> = loader.restoreCachedTracks(ids)
-
-    suspend fun setLiked(trackId: Long, liked: Boolean, track: Track? = null) = favorites.setLiked(trackId, liked, track)
-    suspend fun setPlaylistSubscribed(id: Long, subscribed: Boolean) = writes.setPlaylistSubscribed(id, subscribed)
-    suspend fun createAccountPlaylist(name: String, isPublic: Boolean, creatorName: String): Long =
-        writes.createAccountPlaylist(name, isPublic, creatorName)
-
-    suspend fun changeAccountPlaylist(playlistId: Long, change: PlaylistChange) =
-        writes.changeAccountPlaylist(playlistId, change)
-
-    suspend fun stream(trackId: Long): PlaybackStream = mediaAndReports.stream(trackId)
-    suspend fun cachedStreamFilePath(ownerId: Long, trackId: Long, stream: PlaybackStream): String? =
-        mediaAndReports.cachedStreamFilePath(ownerId, trackId, stream)
-
-    fun streamCacheConfiguration(ownerId: Long, trackId: Long, stream: PlaybackStream): OnlineStreamCachePlan? =
-        mediaAndReports.streamCacheConfiguration(ownerId, trackId, stream)
-
-    suspend fun lyrics(trackId: Long): RawLyrics = mediaAndReports.lyrics(trackId)
-    fun recordPlaybackStart(ownerId: String, trackId: Long, sourceId: Long?) =
-        mediaAndReports.recordPlaybackStart(ownerId, trackId, sourceId)
-
-    suspend fun recordPlaybackDuration(
+    @Throws(Exception::class) suspend fun refresh(force: Boolean = false) = loader.refresh(force)
+    @Throws(Exception::class) suspend fun loadFavorites(force: Boolean = false) = loader.loadFavorites(force)
+    @Throws(Exception::class) suspend fun loadFavoritesPreview(force: Boolean = false): Long? = loader.loadFavoritesPreview(force)
+    @Throws(Exception::class) suspend fun loadPlaylist(id: Long, force: Boolean = false) = loader.loadPlaylist(id, force)
+    @Throws(Exception::class) suspend fun loadMorePlaylist(id: Long) = loader.loadMorePlaylist(id)
+    @Throws(Exception::class) suspend fun completePlaylist(id: Long): Boolean = loader.completePlaylist(id)
+    @Throws(Exception::class) suspend fun resolveReferencedTracks(ids: Set<Long>): List<Track> = loader.resolveReferencedTracks(ids)
+    @Throws(Exception::class) suspend fun restoreCachedTracks(ids: Set<Long>): List<Track> = loader.restoreCachedTracks(ids)
+    @Throws(Exception::class) suspend fun setLiked(trackId: Long, liked: Boolean, track: Track? = null) = favorites.setLiked(trackId, liked, track)
+    @Throws(Exception::class) suspend fun setPlaylistSubscribed(id: Long, subscribed: Boolean) = writes.setPlaylistSubscribed(id, subscribed)
+    @Throws(Exception::class) suspend fun prepareEditingTracks(playlistId: Long): List<Long> = loader.prepareEditingTracks(playlistId)
+    @Throws(Exception::class) suspend fun confirmedEditingOrder(playlistId: Long): List<Long> = writes.confirmedEditingOrder(playlistId)
+    @Throws(Exception::class) suspend fun createAccountPlaylist(name: String, isPublic: Boolean, creatorName: String): Long = writes.createAccountPlaylist(name, isPublic, creatorName)
+    @Throws(Exception::class) suspend fun changeAccountPlaylist(playlistId: Long, change: PlaylistChange) = writes.changeAccountPlaylist(playlistId, change)
+    @Throws(Exception::class) suspend fun stream(trackId: Long): PlaybackStream = mediaAndReports.stream(trackId)
+    @Throws(Exception::class) suspend fun cachedStreamFilePath(ownerId: Long, trackId: Long, stream: PlaybackStream): String? = mediaAndReports.cachedStreamFilePath(ownerId, trackId, stream)
+    fun streamCacheConfiguration(ownerId: Long, trackId: Long, stream: PlaybackStream): OnlineStreamCachePlan? = mediaAndReports.streamCacheConfiguration(ownerId, trackId, stream)
+    @Throws(Exception::class) suspend fun lyrics(trackId: Long): RawLyrics = mediaAndReports.lyrics(trackId)
+    fun recordPlaybackStart(ownerId: String, trackId: Long, sourceId: Long?) = mediaAndReports.recordPlaybackStart(ownerId, trackId, sourceId)
+    @Throws(Exception::class) suspend fun recordPlaybackDuration(
         ownerId: String, trackId: Long, sourceId: Long?, sourceType: PlaybackReportSource = PlaybackReportSource.LIST,
         seconds: Int, endReason: PlaybackReportEndReason = PlaybackReportEndReason.PLAY_END,
         downloaded: Boolean = false, recordedAtMs: Long = clock.nowEpochMillis(),
     ) = mediaAndReports.recordPlaybackDuration(ownerId, trackId, sourceId, sourceType, seconds, endReason, downloaded, recordedAtMs)
-
-    suspend fun savePlaybackReportDraft(
+    @Throws(Exception::class) suspend fun savePlaybackReportDraft(
         ownerId: String, trackId: Long, sourceId: Long?, sourceType: PlaybackReportSource = PlaybackReportSource.LIST,
         seconds: Int, downloaded: Boolean = false, recordedAtMs: Long = clock.nowEpochMillis(),
     ) = mediaAndReports.savePlaybackReportDraft(ownerId, trackId, sourceId, sourceType, seconds, downloaded, recordedAtMs)
-
-    suspend fun clearPlaybackReportDraft() = mediaAndReports.clearPlaybackReportDraft()
-    fun flushPendingPlaybackReports(promoteDraft: Boolean = false, nowMs: Long = clock.nowEpochMillis()) =
-        mediaAndReports.flushPendingPlaybackReports(promoteDraft, nowMs)
-
-    suspend fun awaitPlaybackReports() = mediaAndReports.awaitPlaybackReports()
-    suspend fun waitForCacheWrites() = persistence.flush()
+    @Throws(Exception::class) suspend fun clearPlaybackReportDraft() = mediaAndReports.clearPlaybackReportDraft()
+    @Throws(Exception::class) suspend fun waitForPlaybackReports() { mediaAndReports.playbackReportChain?.join() }
+    fun flushPendingPlaybackReports(promoteDraft: Boolean = false, nowMs: Long = clock.nowEpochMillis()) = mediaAndReports.flushPendingPlaybackReports(promoteDraft, nowMs)
+    @Throws(Exception::class) suspend fun awaitPlaybackReports() = mediaAndReports.awaitPlaybackReports()
+    @Throws(Exception::class) suspend fun waitForCacheWrites() = persistence.flush()
 
     private fun applyFavoritesState(
         likedIds: Set<Long>,
@@ -263,13 +240,17 @@ class NeteaseMusicStore(
         }
     }
 
-    private fun cacheKnownTrack(track: Track) {
+    fun cacheKnownTrack(track: Track) {
         if (track.id <= 0L) return
         val existing = currentState.tracks[track.id]
         if (existing != null && !existing.unavailable && track.unavailable) return
         if (existing == null || (existing.artworkUrl == null && track.artworkUrl != null) || (existing.unavailable && !track.unavailable)) {
             updateState { copy(tracks = tracks + (track.id to track)) }
         }
+    }
+
+    fun adoptCachedPlaylist(detail: PlaylistDetail, ownerId: Long) {
+        loader.adoptCachedPlaylist(detail, ownerId)
     }
 
     private fun loaderDetail(id: Long): PlaylistDetail? = loader.details[id]

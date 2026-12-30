@@ -4,9 +4,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 interface AmllLyricsCacheStore {
+    @Throws(Exception::class)
     suspend fun loadHit(trackId: Long): ByteArray?
+    @Throws(Exception::class)
     suspend fun saveHit(trackId: Long, bytes: ByteArray)
+    @Throws(Exception::class)
     suspend fun loadMisses(): Map<Long, Long>
+    @Throws(Exception::class)
     suspend fun saveMisses(misses: Map<Long, Long>)
 }
 

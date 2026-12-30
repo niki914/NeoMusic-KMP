@@ -1,4 +1,5 @@
 import Foundation
+@preconcurrency import NeoMusicCore
 import Security
 
 actor NeteaseCredentialStore {
@@ -63,10 +64,86 @@ actor NeteaseCredentialStore {
         }
     }
 
+    nonisolated func makeKmpCredentialStore() -> any CredentialStore {
+        ClosureCredentialStoreAdapter(
+            read: { [self] in try await self.read() },
+            save: { [self] session in try await self.save(session) },
+            delete: { [self] in try await self.delete() }
+        )
+    }
+
     private var identity: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "com.elsterlee.NeoMusic.netease.account",
+         kSecAttrService as String: "com.elsterlee.NeoMusic.kmp.netease.account",
          kSecAttrAccount as String: "session.v1",
          kSecAttrSynchronizable as String: false]
+    }
+}
+
+final class ClosureCredentialStoreAdapter: NSObject, CredentialStore, @unchecked Sendable {
+    private let readHandler: @Sendable () async throws -> NeteaseSavedSession?
+    private let saveHandler: @Sendable (NeteaseSavedSession) async throws -> Void
+    private let deleteHandler: @Sendable () async throws -> Void
+
+    init(
+        read: @escaping @Sendable () async throws -> NeteaseSavedSession?,
+        save: @escaping @Sendable (NeteaseSavedSession) async throws -> Void,
+        delete: @escaping @Sendable () async throws -> Void
+    ) {
+        self.readHandler = read
+        self.saveHandler = save
+        self.deleteHandler = delete
+    }
+
+    func __read() async throws -> SavedSession? {
+        do {
+            return try await readHandler()?.toKmp()
+        } catch {
+            throw Self.toDomainError(error)
+        }
+    }
+
+    func __save(session: SavedSession) async throws {
+        do {
+            try await saveHandler(NeteaseSavedSession(kmp: session))
+        } catch {
+            throw Self.toDomainError(error)
+        }
+    }
+
+    func __delete() async throws {
+        do {
+            try await deleteHandler()
+        } catch {
+            throw Self.toDomainError(error)
+        }
+    }
+
+    private static func toDomainError(_ error: Error) -> Error {
+        if let accountError = error as? NeteaseAccountError {
+            let throwable: KotlinThrowable
+            switch accountError {
+            case .keychain(let status):
+                throwable = DomainError.CredentialStoreFailure(platformStatus: status, message: accountError.errorDescription)
+            case .invalidSavedSession:
+                throwable = DomainError.InvalidSavedSession.shared
+            case .authenticationRequired:
+                throwable = DomainError.AuthenticationRequired.shared
+            case .requestEncoding:
+                throwable = DomainError.RequestEncoding(message: accountError.errorDescription, cause: nil)
+            case .invalidResponse:
+                throwable = DomainError.InvalidResponse(message: accountError.errorDescription, cause: nil)
+            case .emptyResponse(let status):
+                throwable = DomainError.EmptyResponse(statusCode: Int32(status))
+            case .http(let status):
+                throwable = DomainError.Http(statusCode: Int32(status), message: accountError.errorDescription)
+            case .server(let code):
+                throwable = DomainError.Server(code: Int32(code), message: accountError.errorDescription)
+            case .network(let code):
+                throwable = DomainError.Network(code: Int32(code.rawValue), message: accountError.errorDescription, isTransient: true, cause: nil)
+            }
+            return throwable.asError()
+        }
+        return error
     }
 }

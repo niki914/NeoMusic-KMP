@@ -1,10 +1,29 @@
 import Foundation
+@preconcurrency import NeoMusicCore
 import Security
 
 struct NeteaseProfile: Codable, Equatable, Sendable {
     let userID: Int64
     let nickname: String
     let avatarURL: URL?
+
+    init(userID: Int64, nickname: String, avatarURL: URL?) {
+        self.userID = userID
+        self.nickname = nickname
+        self.avatarURL = avatarURL
+    }
+
+    internal init(kmp: UserProfile) {
+        self.init(
+            userID: kmp.userId,
+            nickname: kmp.nickname,
+            avatarURL: KMPBridge.url(from: kmp.avatarUrl)
+        )
+    }
+
+    internal func toKmp() -> UserProfile {
+        UserProfile(userId: userID, nickname: nickname, avatarUrl: avatarURL?.absoluteString)
+    }
 }
 
 struct NeteaseCredential: Codable, Equatable, Sendable {
@@ -22,35 +41,59 @@ struct NeteaseCredential: Codable, Equatable, Sendable {
     }
 
     init(cookies: [HTTPCookie]) throws {
-        let now = Date()
-        let allowed = cookies.filter {
-            let domain = Self.domain($0)
-            return (domain == "music.163.com" || domain == "163.com")
-                && ($0.name == "MUSIC_U" || $0.name == "__csrf")
-                && ($0.expiresDate.map { $0 > now } ?? true)
-                && !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let kmpCookies = cookies.map { cookie in
+            AppleHttpCookie(
+                name: cookie.name,
+                value: cookie.value,
+                domain: cookie.domain,
+                path: cookie.path,
+                isSecure: cookie.isSecure,
+                expiresEpochMillis: KMPBridge.optionalEpochMillis(from: cookie.expiresDate)
+            )
         }
-        func value(named name: String) -> String? {
-            allowed.first { $0.name == name && Self.domain($0) == "music.163.com" }?.value
-                ?? allowed.first { $0.name == name }?.value
+        guard let extracted = AppleBridgeHelpers.shared.extractAuthCredential(cookies: kmpCookies) else {
+            throw NeteaseAccountError.authenticationRequired
         }
-        try self.init(musicU: value(named: "MUSIC_U") ?? "", csrf: value(named: "__csrf"))
+        self.init(kmp: extracted)
+    }
+
+    internal init(kmp: AuthCredential) {
+        self.musicU = kmp.token
+        self.csrf = kmp.csrfToken
+    }
+
+    internal func toKmp() -> AuthCredential {
+        AuthCredential(token: musicU, csrfToken: csrf)
     }
 
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(musicU: values.decode(String.self, forKey: .musicU),
-                      csrf: values.decodeIfPresent(String.self, forKey: .csrf))
-    }
-
-    private static func domain(_ cookie: HTTPCookie) -> String {
-        cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        try self.init(
+            musicU: values.decode(String.self, forKey: .musicU),
+            csrf: values.decodeIfPresent(String.self, forKey: .csrf)
+        )
     }
 }
 
 struct NeteaseSavedSession: Codable, Equatable, Sendable {
     let profile: NeteaseProfile
     let credential: NeteaseCredential
+
+    init(profile: NeteaseProfile, credential: NeteaseCredential) {
+        self.profile = profile
+        self.credential = credential
+    }
+
+    internal init(kmp: SavedSession) {
+        self.init(
+            profile: NeteaseProfile(kmp: kmp.profile),
+            credential: NeteaseCredential(kmp: kmp.credential)
+        )
+    }
+
+    internal func toKmp() -> SavedSession {
+        SavedSession(profile: profile.toKmp(), credential: credential.toKmp())
+    }
 }
 
 enum NeteaseAccountError: Error, LocalizedError, Equatable, Sendable {

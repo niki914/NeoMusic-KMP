@@ -81,6 +81,7 @@ interface ArtworkCachePort {
     val evictions: Flow<ArtworkEvictionEvent>
     fun cachedUrl(url: String, scope: String): String?
     fun cachedFilePath(url: String, scope: String): String?
+    @Throws(Exception::class)
     suspend fun fetch(
         url: String,
         scope: String,

@@ -80,6 +80,30 @@ final class NeteaseDownloadedAudioTests: XCTestCase {
         return header
     }
 
+    private static func aesECBEncrypt(_ input: Data, key: Data) -> Data? {
+        var outLength = 0
+        var output = Data(count: input.count + kCCBlockSizeAES128)
+        let status = output.withUnsafeMutableBytes { outBuf in
+            input.withUnsafeBytes { inBuf in
+                key.withUnsafeBytes { keyBuf in
+                    CCCrypt(
+                        CCOperation(kCCEncrypt),
+                        CCAlgorithm(kCCAlgorithmAES),
+                        CCOptions(kCCOptionPKCS7Padding | kCCOptionECBMode),
+                        keyBuf.baseAddress, key.count,
+                        nil,
+                        inBuf.baseAddress, input.count,
+                        outBuf.baseAddress, outBuf.count,
+                        &outLength
+                    )
+                }
+            }
+        }
+        guard status == kCCSuccess else { return nil }
+        output.count = outLength
+        return output
+    }
+
     private static func makeSyntheticNCM(audio: Data, coverCapacity: Int, coverLength: Int) throws -> Data {
         func le32(_ value: Int) -> Data {
             var v = UInt32(value).littleEndian
@@ -88,7 +112,7 @@ final class NeteaseDownloadedAudioTests: XCTestCase {
         let rc4Key = Array("NeoMusicMultiChunkKey2026".utf8)
         let keyPlain = Data("neteasecloudmusic".utf8) + Data(rc4Key)
         let coreKey = Data("hzHRAmso5kInbaxW".utf8)
-        let encryptedKey = try XCTUnwrap(NeteaseAES.crypt(keyPlain, key: coreKey, operation: CCOperation(kCCEncrypt)))
+        let encryptedKey = try XCTUnwrap(Self.aesECBEncrypt(keyPlain, key: coreKey))
         let xoredKey = Data(encryptedKey.map { $0 ^ 0x64 })
 
         var box = Array(UInt8.min...UInt8.max)

@@ -29,24 +29,44 @@ import platform.Foundation.NSURLSessionConfiguration
 import platform.Foundation.setHTTPShouldHandleCookies
 import platform.Foundation.timeIntervalSince1970
 
-actual fun createNeteaseHttpEngine(): HttpClientEngine = Darwin.create {
-    val sessionDelegate = KtorNSURLSessionDelegate()
-    val configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration().apply {
-        setHTTPCookieStorage(null)
-        setHTTPShouldSetCookies(false)
-        setURLCredentialStorage(null)
-        setURLCache(null)
-        setRequestCachePolicy(NSURLRequestReloadIgnoringLocalCacheData)
+actual fun createNeteaseHttpEngine(): HttpClientEngine =
+    createNeteaseHttpEngine(configuration = null)
+
+fun createNeteaseHttpEngine(configuration: NSURLSessionConfiguration?): HttpClientEngine =
+    Darwin.create {
+        val sessionDelegate = KtorNSURLSessionDelegate()
+        val resolvedConfiguration = buildEphemeralConfiguration(configuration)
+        val session = NSURLSession.sessionWithConfiguration(
+            configuration = resolvedConfiguration,
+            delegate = sessionDelegate,
+            delegateQueue = null,
+        )
+        usePreconfiguredSession(session, sessionDelegate)
+        configureRequest {
+            setHTTPShouldHandleCookies(false)
+            setCachePolicy(NSURLRequestReloadIgnoringLocalCacheData)
+        }
     }
-    val session = NSURLSession.sessionWithConfiguration(
-        configuration = configuration,
-        delegate = sessionDelegate,
-        delegateQueue = null,
-    )
-    usePreconfiguredSession(session, sessionDelegate)
-    configureRequest {
-        setHTTPShouldHandleCookies(false)
-        setCachePolicy(NSURLRequestReloadIgnoringLocalCacheData)
+
+fun createRawDarwinHttpEngine(configuration: NSURLSessionConfiguration? = null): HttpClientEngine =
+    createNeteaseHttpEngine(configuration = configuration)
+
+private fun buildEphemeralConfiguration(
+    source: NSURLSessionConfiguration?,
+): NSURLSessionConfiguration = NSURLSessionConfiguration.ephemeralSessionConfiguration().apply {
+    setHTTPCookieStorage(null)
+    setHTTPShouldSetCookies(false)
+    setURLCredentialStorage(null)
+    setURLCache(null)
+    setRequestCachePolicy(NSURLRequestReloadIgnoringLocalCacheData)
+    if (source != null) {
+        source.protocolClasses?.let { setProtocolClasses(it) }
+        if (source.timeoutIntervalForRequest > 0.0) {
+            setTimeoutIntervalForRequest(source.timeoutIntervalForRequest)
+        }
+        if (source.timeoutIntervalForResource > 0.0) {
+            setTimeoutIntervalForResource(source.timeoutIntervalForResource)
+        }
     }
 }
 

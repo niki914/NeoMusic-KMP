@@ -1,9 +1,13 @@
 import Foundation
-import Observation
+@preconcurrency import NeoMusicCore
 import Network
+import Observation
 
+/// Thin `@MainActor @Observable` adapter backed by KMP `NeoMusicCore.NeteaseMusicStore`.
 @MainActor @Observable
 final class NeteaseMusicStore {
+    enum LoadMode { case refresh, more, complete }
+
     private(set) var userID: Int64?
     var playlists: [NeteaseMusicPlaylist] = []
     private(set) var songs: [Int64: NeteaseMusicSong] = [:]
@@ -12,100 +16,265 @@ final class NeteaseMusicStore {
     private(set) var likedIDs: Set<Int64> = []
     private(set) var likedAt: [Int64: Date] = [:]
     private(set) var hasCompleteLikes = false
-    private var individuallyKnownLikes: Set<Int64> = []
-    @ObservationIgnored private var confirmedLikes: Set<Int64> = []
-    @ObservationIgnored private var confirmedLikeDates: [Int64: Date] = [:]
-    private var pendingLikes: [Int64: FavoriteEdit] = [:]
-    @ObservationIgnored private var favoriteTasks: [Int64: Task<Void, Error>] = [:]
-    @ObservationIgnored private var favoriteWriteRevision = 0
-    @ObservationIgnored private var favoriteRevisions: [Int64: Int] = [:]
-
-    func knownFavorite(songID: Int64) -> Bool? {
-        guard userID != nil else { return nil }
-        if likedIDs.contains(songID) { return true }
-        if hasCompleteLikes || pendingLikes[songID] != nil || individuallyKnownLikes.contains(songID) { return false }
-        return nil
-    }
-
     private(set) var error: String?
     private(set) var isLoading = false
     private(set) var loadingPlaylists: Set<Int64> = []
     private(set) var playlistErrors: [Int64: String] = [:]
     var morePlaylistIDs: Set<Int64> = []
+    private(set) var sessionRevision = UUID()
+    var generation: UUID { sessionRevision }
+
     var wifiQuality: NeteaseMusicQuality = .lossless {
         didSet {
+            guard !isApplyingKmpState else { return }
             defaults.set(wifiQuality.rawValue, forKey: AppDefaultsKey.neteaseWiFiQuality)
-            if !isCellular, wifiQuality != oldValue { onQualityChange?() }
+            let quality = wifiQuality.toKmp()
+            let store = SendableBox(kmpStore)
+            if !isCellular, wifiQuality != oldValue {
+                pendingLocalQualityEffects.append(wifiQuality)
+                onQualityChange?()
+            }
+            Task { try? await store.value.setWifiQuality(quality: quality) }
         }
     }
+
     var cellularQuality: NeteaseMusicQuality = .high {
         didSet {
+            guard !isApplyingKmpState else { return }
             defaults.set(cellularQuality.rawValue, forKey: AppDefaultsKey.neteaseCellularQuality)
-            if isCellular, cellularQuality != oldValue { onQualityChange?() }
+            let quality = cellularQuality.toKmp()
+            let store = SendableBox(kmpStore)
+            if isCellular, cellularQuality != oldValue {
+                pendingLocalQualityEffects.append(cellularQuality)
+                onQualityChange?()
+            }
+            Task { try? await store.value.setCellularQuality(quality: quality) }
         }
     }
+
     private(set) var isOffline = false
     private(set) var isCellular = false
     var isImmediateCellular = false
     var playbackQuality: NeteaseMusicQuality { isCellular ? cellularQuality : wifiQuality }
+
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored var onPlaylistTracksRemoved: ((Int64, Int64, Set<Int64>) -> Void)?
     @ObservationIgnored var onArtworkChange: ((Set<URL>) -> Void)?
-    var sessionRevision: UUID { generation }
     @ObservationIgnored var onSessionInvalidated: (() -> Void)?
     @ObservationIgnored var onQualityChange: (() -> Void)?
     @ObservationIgnored var onNetworkQualityChange: (() -> Void)?
-    @ObservationIgnored let client: NeteaseMusicClient
-    @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let directory: URL
-    @ObservationIgnored let autoMixFiles: NeteaseAutoMixFiles
+
+    @ObservationIgnored let kmpRuntime: NeoMusicAppleRuntime
+    @ObservationIgnored let kmpStore: NeoMusicCore.NeteaseMusicStore
+    @ObservationIgnored private let ownsRuntime: Bool
+    @ObservationIgnored let artworkCache: NeteaseArtworkCache
     let streamCache: OnlineAudioCacheStore
-    @ObservationIgnored let pages: NeteasePageCache
     @ObservationIgnored let playbackReports: NeteasePlaybackReportStore
-    @ObservationIgnored let artworkLoader: ScopedArtworkLoader
-    @ObservationIgnored let cacheWriter: KeyedPageCacheWriter
-    var artworkCache: NeteaseArtworkCache { artworkLoader.cache }
-    @ObservationIgnored var credential: NeteaseCredential?
-    @ObservationIgnored let sessionScope = NeteaseSessionScope()
-    var generation: UUID { sessionScope.revision }
-    @ObservationIgnored private var restored = false
-    @ObservationIgnored var details: [Int64: NeteasePlaylistDetail] = [:]
-    @ObservationIgnored private var restoredPlaylists: Set<Int64> = []
-    @ObservationIgnored var detailDates: [Int64: Date] = [:]
-    @ObservationIgnored private var failedLoads: [Int64: LoadMode] = [:]
-    @ObservationIgnored private var refreshedAt: Date?
-    @ObservationIgnored private var refreshTask: Task<Void, Never>?
-    @ObservationIgnored private var refreshIsForced = false
-    @ObservationIgnored var listWriteRevision = UUID()
-    @ObservationIgnored var writingPlaylistIDs: Set<Int64> = []
-    @ObservationIgnored var detailTasks: [Int64: Task<Bool, Never>] = [:]
-    @ObservationIgnored var detailTaskModes: [Int64: LoadMode] = [:]
-    @ObservationIgnored var lyricCache: [Int64: NeteaseMusicLyrics] = [:]
-    @ObservationIgnored var playbackReportChain: Task<Void, Never>?
+    @ObservationIgnored let autoMixFiles: NeteaseAutoMixFiles
+    @ObservationIgnored let pages: NeteasePageCache
+    @ObservationIgnored let defaults: UserDefaults
+    @ObservationIgnored let networkTypeDebounce: Duration
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private var nonCellularMonitor: NWPathMonitor?
-    @ObservationIgnored let networkTypeDebounce: Duration
-    @ObservationIgnored var hasResolvedInitialNetworkType = false
-    @ObservationIgnored var pendingNetworkTypeTask: Task<Void, Never>?
-    @ObservationIgnored var pendingNetworkIsCellular: Bool?
+    @ObservationIgnored private var stateTask: Task<Void, Never>?
+    @ObservationIgnored private var effectTask: Task<Void, Never>?
+    @ObservationIgnored private var isApplyingKmpState = false
+    @ObservationIgnored private var lastOpenedAutoMixOwner: Int64?
+    @ObservationIgnored private var lastOpenedAutoMixRevision: Int64?
+    @ObservationIgnored private var pendingLocalQualityEffects: [NeteaseMusicQuality] = []
 
-    init(client: NeteaseMusicClient = NeteaseMusicClient(), directory: URL? = nil, defaults: UserDefaults = .standard,
-         artworkSession: URLSession? = nil, artworkCache: NeteaseArtworkCache? = nil,
-         networkTypeDebounce: Duration = .seconds(3)) {
-        self.client = client; self.defaults = defaults; self.networkTypeDebounce = networkTypeDebounce
+    internal init(
+        kmpRuntime: NeoMusicAppleRuntime,
+        artworkCache: NeteaseArtworkCache,
+        streamCache: OnlineAudioCacheStore,
+        defaults: UserDefaults = .standard,
+        networkTypeDebounce: Duration = .seconds(3)
+    ) {
+        self.kmpRuntime = kmpRuntime
+        self.kmpStore = kmpRuntime.musicStore
+        self.ownsRuntime = false
+        self.artworkCache = artworkCache
+        self.streamCache = streamCache
+        self.playbackReports = NeteasePlaybackReportStore(kmpStore: kmpRuntime.playbackReportStore)
+        self.pages = NeteasePageCache(store: kmpRuntime.pageCacheMusic)
+        let autoMixDir = URL(fileURLWithPath: kmpRuntime.paths.rootDir, isDirectory: true)
+            .appendingPathComponent("AutoMix", isDirectory: true)
+        self.autoMixFiles = NeteaseAutoMixFiles(directory: autoMixDir)
+        self.defaults = defaults
+        self.networkTypeDebounce = networkTypeDebounce
+        configureObserversAndMonitor()
+    }
+
+    init(
+        client: NeteaseMusicClient = NeteaseMusicClient(),
+        directory: URL? = nil,
+        defaults: UserDefaults = .standard,
+        artworkSession: URLSession? = nil,
+        artworkCache: NeteaseArtworkCache? = nil,
+        networkTypeDebounce: Duration = .seconds(3)
+    ) {
         let hasCustomDirectory = directory != nil
-        let directory = directory ?? AppStoragePaths.neteaseMusicCache
-        self.directory = directory
-        pages = NeteasePageCache(directory: directory)
-        let reportsDirectory = directory.appendingPathComponent("PlaybackReports", isDirectory: true)
-        playbackReports = NeteasePlaybackReportStore(directory: self.directory == AppStoragePaths.neteaseMusicCache ? AppStoragePaths.neteasePlaybackReports : reportsDirectory)
-        autoMixFiles = NeteaseAutoMixFiles(directory: directory.appendingPathComponent("AutoMix", isDirectory: true))
-        streamCache = OnlineAudioCacheStore(directory: directory.appendingPathComponent("StreamCache", isDirectory: true), defaults: defaults)
-        let artwork = artworkCache ?? ((artworkSession != nil || hasCustomDirectory) ? NeteaseArtworkCache(directory: directory.appendingPathComponent("Artwork"), session: artworkSession) : .shared)
-        artworkLoader = ScopedArtworkLoader(cache: artwork, session: sessionScope)
-        cacheWriter = KeyedPageCacheWriter(cache: pages, session: sessionScope)
-        wifiQuality = NeteaseMusicQuality(rawValue: defaults.string(forKey: AppDefaultsKey.neteaseWiFiQuality) ?? "") ?? .lossless
-        cellularQuality = NeteaseMusicQuality(rawValue: defaults.string(forKey: AppDefaultsKey.neteaseCellularQuality) ?? "") ?? .high
+        let rootDir = directory ?? AppStoragePaths.neteaseMusicCache
+        let resolvedArtwork = artworkCache ?? (
+            (artworkSession != nil || hasCustomDirectory)
+                ? NeteaseArtworkCache(directory: rootDir.appendingPathComponent("Artwork"), session: artworkSession)
+                : .shared
+        )
+        let runtime = NeteaseMusicClient.makeIsolatedKmpRuntime(
+            rootDirectory: rootDir,
+            transport: client.transport,
+            artworkCache: resolvedArtwork.makeKmpArtworkCachePort(),
+            defaults: defaults,
+            networkTypeDebounce: networkTypeDebounce
+        )
+        self.kmpRuntime = runtime
+        self.kmpStore = runtime.musicStore
+        self.ownsRuntime = true
+        self.artworkCache = resolvedArtwork
+        self.streamCache = OnlineAudioCacheStore(
+            kmpStore: runtime.audioCacheStore,
+            root: URL(fileURLWithPath: runtime.paths.audioCacheDir, isDirectory: true),
+            defaults: defaults
+        )
+        self.playbackReports = NeteasePlaybackReportStore(kmpStore: runtime.playbackReportStore)
+        self.pages = NeteasePageCache(store: runtime.pageCacheMusic)
+        self.autoMixFiles = NeteaseAutoMixFiles(directory: rootDir.appendingPathComponent("AutoMix", isDirectory: true))
+        self.defaults = defaults
+        self.networkTypeDebounce = networkTypeDebounce
+        configureObserversAndMonitor()
+    }
+
+    isolated deinit {
+        stateTask?.cancel()
+        effectTask?.cancel()
+        monitor.cancel()
+        nonCellularMonitor?.cancel()
+        if ownsRuntime {
+            kmpRuntime.close()
+        }
+    }
+
+    private func configureObserversAndMonitor() {
+        applyState(kmpStore.state.value, notify: false)
+        isApplyingKmpState = true
+        if let rawWifi = defaults.string(forKey: AppDefaultsKey.neteaseWiFiQuality),
+           let parsedWifi = NeteaseMusicQuality(rawValue: rawWifi) {
+            wifiQuality = parsedWifi
+        }
+        if let rawCellular = defaults.string(forKey: AppDefaultsKey.neteaseCellularQuality),
+           let parsedCellular = NeteaseMusicQuality(rawValue: rawCellular) {
+            cellularQuality = parsedCellular
+        }
+        isApplyingKmpState = false
+        let storeBox = SendableBox(kmpStore)
+        Task { try? await storeBox.value.loadPreferences() }
+        startObserving()
+        startNetworkMonitor()
+    }
+
+    private func startObserving() {
+        let storeBox = SendableBox(kmpStore)
+        stateTask = Task { @MainActor [weak self] in
+            for await next in storeBox.value.state {
+                guard !Task.isCancelled, let self else { break }
+                self.applyState(next, notify: true)
+            }
+        }
+        effectTask = Task { @MainActor [weak self] in
+            for await effect in storeBox.value.effects {
+                guard !Task.isCancelled, let self else { break }
+                self.handleEffect(effect)
+            }
+        }
+    }
+
+    private func applyState(_ state: MusicState, notify: Bool) {
+        isApplyingKmpState = true
+        defer { isApplyingKmpState = false }
+        let nextRevision = KMPBridge.uuid(fromRevision: state.sessionRevision)
+        userID = state.userId?.int64Value
+        sessionRevision = nextRevision
+        if let owner = userID {
+            if lastOpenedAutoMixOwner != owner || lastOpenedAutoMixRevision != state.sessionRevision {
+                lastOpenedAutoMixOwner = owner
+                lastOpenedAutoMixRevision = state.sessionRevision
+                autoMixFiles.open(owner: owner)
+            }
+        } else if lastOpenedAutoMixOwner != nil || lastOpenedAutoMixRevision != nil {
+            lastOpenedAutoMixOwner = nil
+            lastOpenedAutoMixRevision = nil
+            autoMixFiles.revoke()
+        }
+        playlists = state.playlists.map(NeteaseMusicPlaylist.init(kmp:))
+        var mappedSongs: [Int64: NeteaseMusicSong] = [:]
+        mappedSongs.reserveCapacity(state.tracks.count)
+        for (id, track) in state.tracks {
+            mappedSongs[id.int64Value] = NeteaseMusicSong(kmp: track)
+        }
+        songs = mappedSongs
+        var mappedTracks: [Int64: [Int64]] = [:]
+        mappedTracks.reserveCapacity(state.playlistTracks.count)
+        for (id, ids) in state.playlistTracks {
+            mappedTracks[id.int64Value] = ids.map(\.int64Value)
+        }
+        playlistTracks = mappedTracks
+        likedSongRevision = Int(state.likedTrackRevision)
+        likedIDs = Set(state.likedIds.map(\.int64Value))
+        var mappedLikedAt: [Int64: Date] = [:]
+        mappedLikedAt.reserveCapacity(state.likedAtMs.count)
+        for (id, ms) in state.likedAtMs {
+            mappedLikedAt[id.int64Value] = KMPBridge.date(epochMillis: ms.int64Value)
+        }
+        likedAt = mappedLikedAt
+        hasCompleteLikes = state.hasCompleteLikes
+        error = state.error
+        isLoading = state.isLoading
+        loadingPlaylists = Set(state.loadingPlaylists.map(\.int64Value))
+        var mappedErrors: [Int64: String] = [:]
+        mappedErrors.reserveCapacity(state.playlistErrors.count)
+        for (id, message) in state.playlistErrors {
+            mappedErrors[id.int64Value] = message
+        }
+        playlistErrors = mappedErrors
+        morePlaylistIDs = Set(state.morePlaylistIds.map(\.int64Value))
+        wifiQuality = NeteaseMusicQuality(kmp: state.wifiQuality)
+        cellularQuality = NeteaseMusicQuality(kmp: state.cellularQuality)
+        isOffline = state.isOffline
+        isCellular = state.isCellular
+        isImmediateCellular = state.isImmediateCellular
+        if notify { onChange?() }
+    }
+
+    private func handleEffect(_ effect: any MusicEffect) {
+        switch onEnum(of: effect) {
+        case .playlistTracksRemoved(let removed):
+            onPlaylistTracksRemoved?(
+                removed.ownerId,
+                removed.playlistId,
+                Set(removed.trackIds.map(\.int64Value))
+            )
+        case .artworkChanged(let changed):
+            let urls = Set(changed.urls.compactMap(KMPBridge.url(from:)))
+            if !urls.isEmpty { onArtworkChange?(urls) }
+        case .sessionInvalidated:
+            lastOpenedAutoMixOwner = nil
+            lastOpenedAutoMixRevision = nil
+            autoMixFiles.revoke()
+            onSessionInvalidated?()
+        case .qualityChanged(let changed):
+            let quality = NeteaseMusicQuality(kmp: changed.quality)
+            if let index = pendingLocalQualityEffects.firstIndex(of: quality) {
+                pendingLocalQualityEffects.remove(at: index)
+                return
+            }
+            onQualityChange?()
+        case .networkQualityChanged:
+            pendingLocalQualityEffects.removeAll()
+            onNetworkQualityChange?()
+        }
+    }
+
+    private func startNetworkMonitor() {
         monitor.pathUpdateHandler = { [weak self] path in
             let classification = Self.classifyNetworkPath(
                 status: path.status,
@@ -114,83 +283,175 @@ final class NeteaseMusicStore {
                 usesCellularFallback: path.usesInterfaceType(.cellular)
             )
             Task { @MainActor [weak self] in
-                self?.applyMonitoredNetworkPath(isOffline: classification.isOffline, isCellular: classification.isCellular)
+                self?.applyMonitoredNetworkPath(
+                    isOffline: classification.isOffline,
+                    isCellular: classification.isCellular
+                )
             }
         }
         monitor.start(queue: DispatchQueue(label: "NeoMusic.NetworkQuality"))
-        artworkLoader.scope = { [weak self] in self?.userID.map(String.init) }
-        artworkLoader.isReady = { [weak self] in self?.restored == true }
-        artworkLoader.onChange = { [weak self] in self?.onArtworkChange?($0) }
     }
 
-    isolated deinit {
-        pendingNetworkTypeTask?.cancel()
-        monitor.cancel()
-        nonCellularMonitor?.cancel()
-    }
-
-    func activate(_ session: NeteaseSavedSession?, refresh: Bool = true, preservePriorOwnerDiskState: Bool = false) async {
+    func activate(
+        _ session: NeteaseSavedSession?,
+        refresh: Bool = true,
+        preservePriorOwnerDiskState: Bool = false
+    ) async {
         guard !Task.isCancelled else { return }
-        guard let session else { await invalidate(preserveDiskState: preservePriorOwnerDiskState); return }
-        if !restored || userID != session.profile.userID || credential != session.credential {
-            let preserveOwner = (preservePriorOwnerDiskState || userID == session.profile.userID) ? userID : nil
-            let revision = await resetSession(preserveDiskOwner: preserveOwner)
-            guard sessionScope.isCurrent(revision) else { return }
-            userID = session.profile.userID; credential = session.credential
-            autoMixFiles.open(owner: session.profile.userID)
-            streamCache.open(owner: session.profile.userID)
-            let scope = String(session.profile.userID)
-            let summary = try? await pages.load(Summary.self, scope: scope, key: "library")
-            guard revision == generation, !Task.isCancelled else { return }
-            var backfillFavoritesPreview = false
-            if let summary {
-                playlists = summary.playlists
-                confirmedLikes = summary.liked
-                confirmedLikeDates = summary.times
-                hasCompleteLikes = summary.hasCompleteLikes ?? false
-                individuallyKnownLikes = summary.individuallyKnownLikes ?? []
-                publishFavorites()
-                if let favorites = playlists.first(where: \.isFavorites) {
-                    let read = favoriteWriteRevision
-                    var preview = summary.favoritesPreview
-                    if preview == nil {
-                        preview = try? await pages.load(NeteasePlaylistDetail.self, scope: scope, key: "playlist:\(favorites.id)")
-                    }
-                    guard revision == generation, !Task.isCancelled else { return }
-                    if let preview, preview.playlist.id == favorites.id, !restoredPlaylists.contains(favorites.id) {
-                        apply(Self.firstPage(preview), persist: false, favoriteRead: read)
-                    }
-                    backfillFavoritesPreview = summary.favoritesPreview == nil
-                }
-            }
-            guard generation == revision, !Task.isCancelled else { return }
-            restored = true
-            if backfillFavoritesPreview { saveSummary() }
-            onChange?()
-            _ = playbackReports.loadForFlush(ownerID: session.profile.userID, promoteDraft: true)
-            flushPendingPlaybackReports()
+        if let owner = session?.profile.userID {
+            await artworkCache.restore(scope: String(owner))
         }
-        if refresh { await self.refresh() }
+        try? await kmpStore.activateMusic(
+            session: session?.toKmp(),
+            refresh: refresh,
+            preservePriorOwnerDiskState: preservePriorOwnerDiskState
+        )
+    }
+
+    func invalidate(preserveDiskState: Bool = false) async {
+        lastOpenedAutoMixOwner = nil
+        lastOpenedAutoMixRevision = nil
+        if !preserveDiskState, let priorOwner = userID {
+            autoMixFiles.remove(owner: priorOwner)
+        } else {
+            autoMixFiles.revoke()
+        }
+        try? await kmpStore.invalidate(preserveDiskState: preserveDiskState)
+    }
+
+    func purgeDiskState(owner: Int64) {
+        guard userID != owner else { return }
+        autoMixFiles.remove(owner: owner)
+        let storeBox = SendableBox(kmpStore)
+        Task {
+            try? await storeBox.value.purgeDiskState(ownerId: owner)
+        }
+    }
+
+    func knownFavorite(songID: Int64) -> Bool? {
+        kmpStore.knownFavorite(trackId: songID)?.boolValue
+    }
+
+    func hasReceivedPlaylistPage(id: Int64) -> Bool {
+        kmpStore.hasReceivedPlaylistPage(id: id)
+    }
+
+    func hasMorePlaylist(id: Int64) -> Bool {
+        kmpStore.hasMorePlaylist(id: id)
+    }
+
+    func playlistTotalCount(id: Int64) -> Int {
+        Int(kmpStore.playlistTotalCount(id: id))
+    }
+
+    func fullTrackIDs(_ id: Int64) -> [Int64]? {
+        kmpStore.fullTrackIds(id: id)?.map(\.int64Value)
+    }
+
+    func loadedPlaylistCover(id: Int64) -> URL? {
+        KMPBridge.url(from: kmpStore.loadedPlaylistCover(id: id))
+    }
+
+    func refresh(force: Bool = false) async {
+        guard !Task.isCancelled else { return }
+        try? await kmpStore.refresh(force: force)
+    }
+
+    func loadFavorites(force: Bool = false) async {
+        guard !Task.isCancelled else { return }
+        try? await kmpStore.loadFavorites(force: force)
+    }
+
+    @discardableResult
+    func loadFavoritesPreview(force: Bool = false) async -> Int64? {
+        guard !Task.isCancelled else { return nil }
+        return (try? await kmpStore.loadFavoritesPreview(force: force))?.int64Value
+    }
+
+    func loadPlaylist(id: Int64, force: Bool = false) async {
+        guard !Task.isCancelled else { return }
+        try? await kmpStore.loadPlaylist(id: id, force: force)
+    }
+
+    func loadMorePlaylist(id: Int64) async {
+        guard !Task.isCancelled else { return }
+        try? await kmpStore.loadMorePlaylist(id: id)
+    }
+
+    @discardableResult
+    func completePlaylist(id: Int64) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        return (try? await kmpStore.completePlaylist(id: id))?.boolValue ?? false
+    }
+
+    func resolveReferencedSongs(ids: Set<Int64>) async -> [NeteaseMusicSong] {
+        guard !Task.isCancelled, !ids.isEmpty else { return [] }
+        let kmpIds = Set(ids.map { KotlinLong(value: $0) })
+        let tracks = (try? await kmpStore.resolveReferencedTracks(ids: kmpIds)) ?? []
+        return tracks.map(NeteaseMusicSong.init(kmp:))
+    }
+
+    func restoreCachedSongs(ids: Set<Int64>) async -> [NeteaseMusicSong] {
+        guard !Task.isCancelled, !ids.isEmpty else { return [] }
+        let kmpIds = Set(ids.map { KotlinLong(value: $0) })
+        let tracks = (try? await kmpStore.restoreCachedTracks(ids: kmpIds)) ?? []
+        return tracks.map(NeteaseMusicSong.init(kmp:))
+    }
+
+    func adoptCachedPlaylist(_ detail: NeteasePlaylistDetail, ownerID: Int64, revision: UUID) {
+        guard ownerID == userID, revision == sessionRevision, !Task.isCancelled else { return }
+        kmpStore.adoptCachedPlaylist(detail: detail.toKmp(), ownerId: ownerID)
+        applyState(kmpStore.state.value, notify: true)
+    }
+
+    func cacheKnownSong(_ song: NeteaseMusicSong) {
+        guard song.id > 0 else { return }
+        kmpStore.cacheKnownTrack(track: song.toKmp())
+        if let updated = kmpStore.state.value.tracks[KotlinLong(value: song.id)] {
+            songs[song.id] = NeteaseMusicSong(kmp: updated)
+        }
+    }
+
+    func setLiked(songID: Int64, liked: Bool, song: NeteaseMusicSong? = nil) async throws {
+        do {
+            try await kmpStore.setLiked(trackId: songID, liked: liked, track: song?.toKmp())
+        } catch {
+            throw KMPBridge.mapMusicError(error)
+        }
+    }
+
+    func setPlaylistSubscribed(id: Int64, subscribed: Bool) async throws {
+        do {
+            try await kmpStore.setPlaylistSubscribed(id: id, subscribed: subscribed)
+        } catch {
+            throw KMPBridge.mapMusicError(error)
+        }
+    }
+
+    func waitForCacheWrites() async {
+        try? await kmpStore.waitForCacheWrites()
     }
 
     func updateOfflineStatus(_ offline: Bool) {
-        guard isOffline != offline else { return }
-        let cameOnline = isOffline && !offline
         isOffline = offline
+        kmpStore.applyMonitoredNetworkPath(isOffline: offline, isCellular: nil)
         AppLogger.network.notice("network.state offline=\(offline) cellular=\(self.isCellular)")
         onChange?()
-        if cameOnline { flushPendingPlaybackReports() }
     }
 
     func updateNetworkType(isCellular cellular: Bool) {
-        pendingNetworkTypeTask?.cancel()
-        pendingNetworkTypeTask = nil
-        pendingNetworkIsCellular = nil
-        hasResolvedInitialNetworkType = true
         isImmediateCellular = cellular
-        guard isCellular != cellular else { return }
         let previous = playbackQuality
         isCellular = cellular
+        kmpRuntime.networkPathController?.updateNetworkPath(
+            isOffline: isOffline,
+            isCellular: cellular,
+            isNonCellularUnavailable: isOffline || cellular
+        )
+        kmpStore.applyMonitoredNetworkPath(
+            isOffline: isOffline,
+            isCellular: KotlinBoolean(value: cellular)
+        )
         AppLogger.network.notice("network.state offline=\(self.isOffline) cellular=\(cellular)")
         if playbackQuality != previous { onNetworkQualityChange?() }
     }
@@ -225,689 +486,4 @@ final class NeteaseMusicStore {
         }
         monitor.start(queue: DispatchQueue(label: "NeoMusic.DownloadNetwork"))
     }
-
-    func invalidate(preserveDiskState: Bool = false) async {
-        _ = await resetSession(preserveDiskOwner: preserveDiskState ? userID : nil)
-    }
-
-    func purgeDiskState(owner: Int64) {
-        guard userID != owner else { return }
-        autoMixFiles.remove(owner: owner)
-        streamCache.remove(owner: owner)
-        playbackReports.removeAll(ownerID: owner)
-    }
-
-    private func resetSession(preserveDiskOwner: Int64? = nil) async -> UUID {
-        let hadSession = restored || userID != nil
-        let priorOwner = userID
-        autoMixFiles.revoke()
-        streamCache.revoke()
-        let revision = sessionScope.advance()
-        credential = nil; userID = nil; restored = false
-        var pending = SessionTaskBag()
-        detailTasks.removeAll()
-        detailTaskModes.removeAll()
-        refreshTask = nil
-        refreshIsForced = false
-        writingPlaylistIDs.removeAll()
-        favoriteTasks.removeAll()
-        pendingLikes.removeAll()
-        favoriteRevisions.removeAll()
-        favoriteWriteRevision = 0
-        if let reportTask = playbackReportChain {
-            pending.insert(reportTask)
-            playbackReportChain = nil
-        }
-        artworkLoader.takePending(into: &pending)
-        cacheWriter.takePending(into: &pending)
-        if hadSession { onSessionInvalidated?() }
-        let drain = sessionScope.cancelAndDrain(pending)
-        await drain.value
-        if let priorOwner, priorOwner != preserveDiskOwner {
-            autoMixFiles.remove(owner: priorOwner)
-            streamCache.remove(owner: priorOwner)
-            playbackReports.removeAll(ownerID: priorOwner)
-        }
-        guard generation == revision else { return revision }
-        confirmedLikes = []; confirmedLikeDates = [:]; hasCompleteLikes = false; individuallyKnownLikes = []
-        playlists = []; songs = [:]; playlistTracks = [:]; likedIDs = []; likedAt = [:]; lyricCache = [:]
-        details = [:]; restoredPlaylists = []; detailDates = [:]; failedLoads = [:]; refreshedAt = nil; morePlaylistIDs = []
-        isLoading = false; loadingPlaylists = []; playlistErrors = [:]; error = nil; onChange?()
-        return revision
-    }
-
-    func run<T: Sendable>(_ operation: @escaping @MainActor (NeteaseCredential) async throws -> T) async throws -> T {
-        try Task.checkCancellation()
-        guard let credential else { throw NeteaseAccountError.authenticationRequired }
-        let revision = generation
-        let resultTask = sessionScope.throwingTask { try await operation(credential) }
-        return try await withTaskCancellationHandler {
-            let value: T
-            do { value = try await resultTask.value } catch {
-                guard generation == revision else { throw CancellationError() }
-                sessionScope.report((error as? NeteasePartialTrackWrite)?.cause ?? error, revision: revision, signedIn: true)
-                throw error
-            }
-            try Task.checkCancellation()
-            guard generation == revision else { throw CancellationError() }
-            return value
-        } onCancel: { resultTask.cancel() }
-    }
-
-    func refresh(force: Bool = false) async {
-        guard let userID, !Task.isCancelled else { return }
-        let revision = generation
-        while let existing = refreshTask {
-            let existingForced = refreshIsForced
-            await existing.value
-            guard generation == revision, !Task.isCancelled else { return }
-            if !force || existingForced { return }
-        }
-        if !force, let refreshedAt, Date().timeIntervalSince(refreshedAt) < 300 { return }
-        if force {
-            AppLogger.library.notice("action.library.refresh force=true")
-        }
-        let task = sessionScope.task { [self] in
-            let interval = PerformanceDiagnostics.begin("MusicRefresh")
-            defer { PerformanceDiagnostics.end("MusicRefresh", interval) }
-            isLoading = true; error = nil; onChange?()
-            defer {
-                if generation == revision {
-                    refreshTask = nil
-                    refreshIsForced = false
-                    isLoading = false
-                    onChange?()
-                }
-            }
-            async let listsReady = refreshPlaylists(userID: userID, revision: revision)
-            async let likesReady = refreshLikes(userID: userID, revision: revision)
-            let success = await (listsReady, likesReady)
-            guard generation == revision, !Task.isCancelled else { return }
-            if success.0 && success.1 { refreshedAt = Date() }
-            if let favorites = playlists.first(where: \.isFavorites) { await loadPlaylist(id: favorites.id, force: force) }
-        }
-        refreshTask = task
-        refreshIsForced = force
-        await task.value
-    }
-
-    func refreshPlaylists(userID: Int64, revision: UUID) async -> Bool {
-        let start = listWriteRevision
-        do {
-            let value = try await run { [client] in try await client.playlists(userID: userID, credential: $0) }
-            guard generation == revision, !Task.isCancelled else { return false }
-            guard listWriteRevision == start else { return true }
-            playlists = value; saveSummary(); onChange?()
-            requestArtwork(value.prefix(6).compactMap(\.artworkURL))
-            PerformanceDiagnostics.event("NetworkContentReady")
-            return true
-        } catch is CancellationError { return false }
-        catch { if generation == revision { self.error = error.localizedDescription; onChange?() }; return false }
-    }
-
-    private func refreshLikes(userID: Int64, revision: UUID) async -> Bool {
-        let read = favoriteWriteRevision
-        do {
-            var value = try await run { [client] in try await client.likedIDs(userID: userID, credential: $0) }
-            guard sessionScope.isCurrent(revision) else { return false }
-            for id in protectedFavorites(since: read) {
-                if confirmedLikes.contains(id) { value.insert(id) } else { value.remove(id) }
-            }
-            confirmedLikes = value
-            confirmedLikeDates = confirmedLikeDates.filter { value.contains($0.key) }
-            hasCompleteLikes = true
-            individuallyKnownLikes = []
-            publishFavorites()
-            saveSummary(); onChange?()
-            return true
-        } catch is CancellationError { return false }
-        catch { if generation == revision { self.error = error.localizedDescription; onChange?() }; return false }
-    }
-
-    private func presentedDetail(id: Int64) -> NeteasePlaylistDetail? {
-        guard let detail = details[id] else { return nil }
-        guard detail.playlist.isFavorites, detail.playlist.creatorID == userID, !pendingLikes.isEmpty else { return detail }
-        return updatingFavoriteDetail(detail, edits: Array(pendingLikes.values))
-    }
-
-    func hasReceivedPlaylistPage(id: Int64) -> Bool {
-        presentedDetail(id: id)?.hasInitialPage == true
-    }
-
-    func hasMorePlaylist(id: Int64) -> Bool {
-        if let detail = presentedDetail(id: id) { return !detail.isComplete }
-        return playlists.first(where: { $0.id == id }).map { $0.trackCount > 0 } ?? false
-    }
-    func playlistTotalCount(id: Int64) -> Int {
-        presentedDetail(id: id)?.orderedTrackIDs.count ?? playlists.first(where: { $0.id == id })?.trackCount ?? 0
-    }
-
-    func loadFavorites(force: Bool = false) async {
-        guard let favoritesID = await loadFavoritesPreview(force: force) else { return }
-        _ = await completePlaylist(id: favoritesID)
-    }
-
-    @discardableResult
-    func loadFavoritesPreview(force: Bool = false) async -> Int64? {
-        guard userID != nil, !Task.isCancelled else { return nil }
-        let revision = generation
-        await refresh(force: force)
-        guard revision == generation, !Task.isCancelled,
-              let favorites = playlists.first(where: \.isFavorites) else { return nil }
-        if force, playlistErrors[favorites.id] != nil { return nil }
-        await loadPlaylist(id: favorites.id)
-        guard revision == generation, !Task.isCancelled, playlistErrors[favorites.id] == nil else { return nil }
-        return favorites.id
-    }
-
-    func loadPlaylist(id: Int64, force: Bool = false) async {
-        let revision = generation
-        guard !Task.isCancelled else { return }
-        if let existing = detailTasks[id] {
-            let mode = detailTaskModes[id]
-            _ = await existing.value
-            guard !Task.isCancelled, generation == revision else { return }
-            if !force || mode == .refresh { return }
-        }
-        if !force, let failed = failedLoads[id] { _ = await load(id: id, mode: failed); return }
-        if !force, hasReceivedPlaylistPage(id: id), let date = detailDates[id], Date().timeIntervalSince(date) < 300 { return }
-        _ = await load(id: id, mode: .refresh)
-    }
-
-    func loadMorePlaylist(id: Int64) async {
-        let revision = generation, offset = details[id]?.nextOffset
-        if let existing = detailTasks[id] {
-            _ = await existing.value
-            guard revision == generation, !Task.isCancelled else { return }
-            if details[id]?.nextOffset != offset { return }
-        }
-        guard !Task.isCancelled else { return }
-        guard details[id]?.isComplete == false else { return }
-        _ = await load(id: id, mode: .more)
-    }
-
-    @discardableResult
-    func completePlaylist(id: Int64) async -> Bool {
-        let revision = generation
-        guard !Task.isCancelled else { return false }
-        if details[id]?.isComplete == true { return true }
-        if let existing = detailTasks[id] { _ = await existing.value }
-        guard revision == generation, !Task.isCancelled else { return false }
-        if details[id]?.isComplete == true { return true }
-        let completed = await load(id: id, mode: .complete)
-        return completed && revision == generation && !Task.isCancelled
-    }
-
-    func adoptCachedPlaylist(_ detail: NeteasePlaylistDetail, ownerID: Int64, revision: UUID) {
-        guard ownerID == userID, revision == generation, !Task.isCancelled,
-              details[detail.playlist.id] == nil, detailTasks[detail.playlist.id] == nil else { return }
-        restoredPlaylists.insert(detail.playlist.id)
-        apply(detail, persist: false)
-        onChange?()
-    }
-
-    func resolveReferencedSongs(ids: Set<Int64>) async -> [NeteaseMusicSong] {
-        guard userID != nil, !Task.isCancelled else { return [] }
-        let requested = ids.filter { $0 > 0 }
-        let available = requested.compactMap { songs[$0] }.filter { !$0.unavailable && $0.artworkURL != nil }
-        let missing = requested.subtracting(available.map(\.id)).sorted()
-        guard !missing.isEmpty else { return available }
-        do {
-            var resolved: [NeteaseMusicSong] = []
-            for start in stride(from: 0, to: missing.count, by: 100) {
-                let batch = Array(missing[start..<min(start + 100, missing.count)])
-                let values = try await run { [client] in try await client.songs(ids: batch, credential: $0) }
-                resolved += values.filter { requested.contains($0.id) && !$0.unavailable }
-            }
-            var changed = false
-            for song in resolved where songs[song.id] != song {
-                songs[song.id] = song
-                if likedIDs.contains(song.id) { likedSongRevision &+= 1 }
-                changed = true
-            }
-            if changed { onChange?() }
-            return available + resolved
-        } catch { return [] }
-    }
-
-    func restoreCachedSongs(ids: Set<Int64>) async -> [NeteaseMusicSong] {
-        guard let userID, !Task.isCancelled else { return [] }
-        let available = ids.sorted().compactMap { songs[$0] }
-        let missing = ids.subtracting(available.map(\.id))
-        guard !missing.isEmpty else { return available }
-        let scope = String(userID)
-        do {
-            let restored = try await run { [pages] _ in
-                try await Self.findCachedSongs(ids: missing, pages: pages, scope: scope)
-            }
-            return available + restored
-        } catch { return [] }
-    }
-
-    @concurrent private static func findCachedSongs(ids: Set<Int64>, pages: NeteasePageCache, scope: String) async throws -> [NeteaseMusicSong] {
-        let found: [Int64: NeteaseMusicSong] = try await pages.reduceEntries(
-            NeteasePlaylistDetail.self, scope: scope, prefix: "playlist:", into: [Int64: NeteaseMusicSong]()
-        ) { found, _, detail in
-            for song in detail.songs where ids.contains(song.id) {
-                found[song.id] = song
-                if found.count == ids.count { return false }
-            }
-            return found.count < ids.count
-        }
-        return ids.sorted().compactMap { found[$0] }
-    }
-
-    enum LoadMode { case refresh, more, complete }
-
-    func load(id: Int64, mode: LoadMode) async -> Bool {
-        guard !writingPlaylistIDs.contains(id), !Task.isCancelled else { return false }
-        if let existing = detailTasks[id] { return await existing.value }
-        let revision = generation
-        detailTaskModes[id] = mode
-        let task = sessionScope.task { [self] in
-            defer {
-                if generation == revision {
-                    detailTasks.removeValue(forKey: id)
-                    detailTaskModes.removeValue(forKey: id)
-                }
-            }
-            return await performLoadPlaylist(id: id, mode: mode)
-        }
-        detailTasks[id] = task
-        return await task.value
-    }
-
-    private func performLoadPlaylist(id: Int64, mode: LoadMode) async -> Bool {
-        loadingPlaylists.insert(id); playlistErrors[id] = nil; failedLoads[id] = nil; onChange?()
-        let revision = generation
-        defer { if generation == revision { loadingPlaylists.remove(id); onChange?() } }
-        do {
-            try await restorePlaylist(id: id)
-            let existing = details[id]
-            if mode != .refresh, existing?.isComplete == true { return true }
-            let read = favoriteWriteRevision
-            let detail = try await run { [client] credential in
-                switch mode {
-                case .refresh:
-                    return try await client.detail(id: id, credential: credential, trackLimit: max(NeteasePlaylistDetail.initialPageSize, existing?.nextOffset ?? 0), prefetched: existing?.songs ?? [])
-                case .more:
-                    guard let existing else { throw NeteaseAccountError.invalidResponse }
-                    return try await client.loadMore(existing, credential: credential)
-                case .complete:
-                    guard let existing else { return try await client.detail(id: id, credential: credential) }
-                    return try await client.complete(existing, credential: credential)
-                }
-            }
-            apply(detail, favoriteRead: read)
-            if mode == .refresh { detailDates[id] = Date() }
-            PerformanceDiagnostics.event("NetworkContentReady"); onChange?()
-            requestArtwork([detail.playlist.artworkURL].compactMap { $0 } + detail.songs.prefix(NeteaseArtworkPrefetch.detailSongs).compactMap(\.artworkURL))
-            return true
-        } catch is CancellationError { return false }
-        catch { if generation == revision { playlistErrors[id] = error.localizedDescription; failedLoads[id] = mode; onChange?() }; return false }
-    }
-
-    func loadedPlaylistCover(id: Int64) -> URL? {
-        details[id]?.displayArtworkURL(ownerID: userID)
-    }
-
-    func cachedPlaylistCoverFile(id: Int64) async -> URL? {
-        guard let owner = userID else { return nil }
-        let revision = sessionRevision
-        let remote: URL?
-        if let detail = details[id] { remote = detail.displayArtworkURL(ownerID: owner) }
-        else {
-            let detail = try? await pages.load(NeteasePlaylistDetail.self, scope: String(owner), key: "playlist:\(id)")
-            remote = detail?.displayArtworkURL(ownerID: owner)
-        }
-        guard revision == sessionRevision, let remote, !Task.isCancelled else { return nil }
-        return await cachedArtworkFile(remote)
-    }
-
-    func restorePlaylist(id: Int64) async throws {
-        try Task.checkCancellation()
-        guard !restoredPlaylists.contains(id), let userID else { return }
-        let scope = String(userID)
-        let read = favoriteWriteRevision
-        let cached = try await run { [pages] _ in
-            try? await pages.load(NeteasePlaylistDetail.self, scope: scope, key: "playlist:\(id)")
-        }
-        guard restoredPlaylists.insert(id).inserted else { return }
-        if let cached {
-            apply(cached, persist: false, favoriteRead: read)
-            onChange?()
-        }
-    }
-
-    static func firstPage(_ detail: NeteasePlaylistDetail) -> NeteasePlaylistDetail {
-        let count = min(NeteasePlaylistDetail.initialPageSize, detail.nextOffset)
-        let ids = Set(detail.orderedTrackIDs.prefix(count))
-        return .init(playlist: detail.playlist, songs: Array(detail.songs.prefix(count)),
-                     addedTimes: detail.addedTimes.filter { ids.contains($0.key) },
-                     trackIDs: detail.orderedTrackIDs, loadedTrackCount: count)
-    }
-
-    func apply(_ incoming: NeteasePlaylistDetail, persist: Bool = true, favoriteRead: Int? = nil) {
-        var detail = incoming
-        if let favoriteRead, incoming.playlist.isFavorites, incoming.playlist.creatorID == userID {
-            let protected = protectedFavorites(since: favoriteRead)
-            let edits = protected.map { id in
-                FavoriteEdit(songID: id, liked: confirmedLikes.contains(id), date: confirmedLikeDates[id],
-                             revision: favoriteRevisions[id] ?? 0)
-            }
-            detail = updatingFavoriteDetail(incoming, edits: edits)
-        }
-        let id = detail.playlist.id
-        if detail.songs.isEmpty, !detail.orderedTrackIDs.isEmpty,
-           let existing = details[id], !existing.songs.isEmpty {
-            let existingByID = Dictionary(existing.songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let preservedLimit = max(NeteasePlaylistDetail.initialPageSize, existing.nextOffset)
-            let pageIDs = Array(detail.orderedTrackIDs.prefix(min(detail.orderedTrackIDs.count, preservedLimit)))
-            let preservedSongs = pageIDs.compactMap { existingByID[$0] }
-            if !preservedSongs.isEmpty {
-                var addedTimes = existing.addedTimes
-                addedTimes.merge(detail.addedTimes) { _, latest in latest }
-                let existingLoaded = Set(existing.orderedTrackIDs.prefix(existing.nextOffset))
-                let loadedInPage = pageIDs.filter { existingByID[$0] != nil || existingLoaded.contains($0) }.count
-                let loadedCount = loadedInPage == pageIDs.count
-                    ? max(detail.nextOffset, pageIDs.count)
-                    : max(detail.nextOffset, min(loadedInPage, max(0, detail.initialPageCount - 1)))
-                detail = NeteasePlaylistDetail(
-                    playlist: detail.playlist,
-                    songs: preservedSongs,
-                    addedTimes: addedTimes,
-                    trackIDs: detail.orderedTrackIDs,
-                    loadedTrackCount: loadedCount
-                )
-            }
-        }
-        let favorites = detail.playlist.isFavorites && detail.playlist.creatorID == userID
-        let likedContentChanged = detail.songs.contains { song in
-            (favorites || likedIDs.contains(song.id)) && songs[song.id] != song
-        }
-        details[id] = detail
-        if let owner = userID, detail.playlist.isManageable(by: owner),
-           let index = playlists.firstIndex(where: { $0.id == id }),
-           persist || playlists[index].privacy == nil {
-            playlists[index] = detail.playlist
-            if persist { saveSummary() }
-        }
-        if !favorites { playlistTracks[id] = detail.songs.map(\.id) }
-        for song in detail.songs {
-            if song.unavailable, songs[song.id]?.unavailable == false { continue }
-            songs[song.id] = song
-        }
-        if likedContentChanged { likedSongRevision &+= 1 }
-        if detail.isComplete { morePlaylistIDs.remove(id) } else { morePlaylistIDs.insert(id) }
-        if favorites {
-            confirmedLikeDates.merge(detail.addedTimes) { _, date in date }
-            publishFavorites(playlistID: id)
-        }
-        if persist {
-            restoredPlaylists.insert(id)
-            save(detail, key: "playlist:\(id)")
-            if detail.playlist.isFavorites { saveSummary() }
-        }
-    }
-
-    func setPlaylistSubscribed(id: Int64, subscribed: Bool) async throws {
-        guard let userID else { throw NeteaseAccountError.authenticationRequired }
-        let revision = generation
-        guard writingPlaylistIDs.insert(id).inserted else { throw PlaylistWriteFailure.message("这张歌单正在保存，请稍后重试。") }
-        defer { if generation == revision { writingPlaylistIDs.remove(id) } }
-        var failure: Error?
-        do {
-            try await run { [client] in try await client.setPlaylistSubscribed(id: id, subscribed: subscribed, credential: $0) }
-        } catch is CancellationError { throw CancellationError() }
-        catch {
-            guard generation == revision else { throw CancellationError() }
-            guard NeteaseAccountError.shouldReconcileWrite(after: error) else { throw error }
-            failure = error
-        }
-        let readVersion = listWriteRevision
-        if let failure {
-            let value = try await run { [client] in try await client.playlists(userID: userID, credential: $0) }
-            guard generation == revision, !Task.isCancelled else { throw CancellationError() }
-            let confirmed = value.first { $0.id == id && $0.isSubscribed == true }
-            guard (confirmed != nil) == subscribed else { throw failure }
-            applyPlaylistSubscriptionUpdate(id: id, subscribed: subscribed, fetched: value, confirmed: confirmed, readVersion: readVersion)
-            return
-        }
-        let fetched = try? await run { [client] in try await client.playlists(userID: userID, credential: $0) }
-        guard generation == revision, !Task.isCancelled else { return }
-        let confirmed = fetched?.first { $0.id == id && $0.isSubscribed == true }
-        applyPlaylistSubscriptionUpdate(id: id, subscribed: subscribed, fetched: fetched, confirmed: confirmed, readVersion: readVersion)
-        AppLogger.library.notice("action.playlist.subscribe.ok playlist_id=\(id) subscribed=\(subscribed)")
-    }
-
-    private func applyPlaylistSubscriptionUpdate(id: Int64, subscribed: Bool, fetched: [NeteaseMusicPlaylist]?,
-                                                 confirmed: NeteaseMusicPlaylist?, readVersion: UUID) {
-        if subscribed {
-            if let fetched, confirmed != nil, listWriteRevision == readVersion {
-                playlists = fetched
-            } else if let confirmed {
-                if let index = playlists.firstIndex(where: { $0.id == id }) { playlists[index] = confirmed }
-                else { playlists.append(confirmed) }
-            } else if let index = playlists.firstIndex(where: { $0.id == id }) {
-                playlists[index].isSubscribed = true
-            } else if var cached = details[id]?.playlist {
-                cached.isSubscribed = true
-                playlists.append(cached)
-            }
-        } else {
-            if let fetched, confirmed == nil, listWriteRevision == readVersion {
-                playlists = fetched
-            } else {
-                playlists.removeAll { $0.id == id && $0.isSubscribed == true }
-            }
-        }
-        listWriteRevision = UUID()
-        saveSummary(); onChange?()
-    }
-
-    private struct FavoriteEdit {
-        let songID: Int64
-        let liked: Bool
-        let date: Date?
-        let revision: Int
-    }
-
-    private func protectedFavorites(since revision: Int) -> Set<Int64> {
-        Set(favoriteRevisions.compactMap { $0.value > revision ? $0.key : nil })
-    }
-
-    func cacheKnownSong(_ song: NeteaseMusicSong) {
-        guard song.id > 0 else { return }
-        if let existing = songs[song.id], !existing.unavailable, song.unavailable { return }
-        if songs[song.id] == nil || (songs[song.id]?.artworkURL == nil && song.artworkURL != nil) {
-            songs[song.id] = song
-        }
-    }
-
-    func setLiked(songID: Int64, liked: Bool, song: NeteaseMusicSong? = nil) async throws {
-        try Task.checkCancellation()
-        guard let userID, restored else { throw NeteaseAccountError.authenticationRequired }
-        if let song, song.id == songID { cacheKnownSong(song) }
-        let session = generation
-        let previous = favoriteTasks[songID]
-        favoriteWriteRevision += 1
-        let existingDate = likedIDs.contains(songID) ? likedAt[songID] : nil
-        let edit = FavoriteEdit(songID: songID, liked: liked,
-                                date: liked ? (existingDate ?? Date()) : nil, revision: favoriteWriteRevision)
-        pendingLikes[songID] = edit
-        let task = sessionScope.throwingTask { [self] in
-            _ = await previous?.result
-            guard generation == session else { throw CancellationError() }
-            var failure: Error?
-            do {
-                try Task.checkCancellation()
-                try await writeFavorite(edit, owner: userID)
-            } catch { failure = error }
-            guard generation == session else { throw CancellationError() }
-            let latest = pendingLikes[songID]?.revision == edit.revision
-            if latest {
-                favoriteTasks[songID] = nil
-                pendingLikes[songID] = nil
-            }
-            if failure == nil {
-                commitFavorite(edit)
-                if latest, !edit.liked, let playlist = playlists.first(where: \.isFavorites) {
-                    onPlaylistTracksRemoved?(userID, playlist.id, [songID])
-                }
-                AppLogger.library.notice("action.favorite.ok song_id=\(songID) liked=\(liked)")
-            } else {
-                publishFavorites()
-                if let failure { AppLogger.failure(AppLogger.library, "action.favorite.fail", error: failure) }
-            }
-            onChange?()
-            guard latest else { throw CancellationError() }
-            if let failure { throw failure }
-        }
-        favoriteTasks[songID] = task
-        publishFavorites()
-        onChange?()
-        try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
-    }
-
-    private static func shouldFallbackFavoriteToPlaylistWrite(after error: Error) -> Bool {
-        if case .server(let code) = error as? NeteaseAccountError { return code != -460 }
-        if let webError = error as? NeteaseWebResponseError { return webError.code != -460 }
-        return false
-    }
-
-    private func writeFavorite(_ edit: FavoriteEdit, owner: Int64) async throws {
-        let favorites = playlists.first(where: \.isFavorites)
-        if let favorites { try await restorePlaylist(id: favorites.id) }
-        do {
-            try await run { [client] in try await client.setLiked(id: edit.songID, liked: edit.liked, credential: $0) }
-        } catch {
-            let writeError = error
-            guard !Task.isCancelled else { throw writeError }
-            var finalError: Error = writeError
-            var succeeded = false
-            if let favorites, Self.shouldFallbackFavoriteToPlaylistWrite(after: writeError) {
-                AppLogger.library.notice("action.favorite.fallback song_id=\(edit.songID) playlist_id=\(favorites.id)")
-                do {
-                    try await run { [client] in
-                        try await client.setLikedInPlaylist(playlistID: favorites.id, songID: edit.songID, liked: edit.liked, credential: $0)
-                    }
-                    succeeded = true
-                } catch {
-                    if case NeteaseAccountError.authenticationRequired = error { throw error }
-                    finalError = error
-                }
-            }
-            if !succeeded {
-                guard !Task.isCancelled, NeteaseAccountError.shouldReconcileWrite(after: finalError),
-                      let ids = try? await run({ [client] in try await client.likedIDs(userID: owner, credential: $0) }),
-                      ids.contains(edit.songID) == edit.liked else { throw writeError }
-            }
-        }
-        if edit.liked, songs[edit.songID]?.unavailable != false {
-            if let resolved = try? await run({ [client] in try await client.songs(ids: [edit.songID], credential: $0) }) {
-                for song in resolved where (!song.unavailable || songs[song.id] == nil) && songs[song.id] != song {
-                    songs[song.id] = song
-                    likedSongRevision &+= 1
-                }
-            }
-        }
-    }
-
-    private func commitFavorite(_ edit: FavoriteEdit) {
-        favoriteWriteRevision += 1
-        favoriteRevisions[edit.songID] = favoriteWriteRevision
-        if edit.liked { confirmedLikes.insert(edit.songID) } else { confirmedLikes.remove(edit.songID) }
-        confirmedLikeDates[edit.songID] = edit.date
-        if !hasCompleteLikes { individuallyKnownLikes.insert(edit.songID) }
-        if let favorites = playlists.first(where: \.isFavorites), let detail = details[favorites.id] {
-            apply(updatingFavoriteDetail(detail, edits: [edit]))
-        } else {
-            publishFavorites()
-            saveSummary()
-        }
-    }
-
-    private func publishFavorites(playlistID: Int64? = nil) {
-        var ids = confirmedLikes
-        var dates = confirmedLikeDates
-        for edit in pendingLikes.values {
-            if edit.liked { ids.insert(edit.songID) } else { ids.remove(edit.songID) }
-            dates[edit.songID] = edit.date
-        }
-        if likedIDs != ids { likedIDs = ids }
-        if likedAt != dates { likedAt = dates }
-        if let id = playlistID ?? playlists.first(where: \.isFavorites)?.id, let detail = presentedDetail(id: id) {
-            let projected = detail.songs.map(\.id)
-            if playlistTracks[id] != projected {
-                playlistTracks[id] = projected
-                likedSongRevision &+= 1
-            }
-        }
-    }
-
-    private func updatingFavoriteDetail(_ detail: NeteasePlaylistDetail, edits: [FavoriteEdit]) -> NeteasePlaylistDetail {
-        guard !edits.isEmpty else { return detail }
-        var order = detail.orderedTrackIDs
-        var times = detail.addedTimes
-        var loaded = Set(detail.songs.map(\.id))
-        var fetched = Set(order.prefix(detail.nextOffset))
-        var unfetchedAdded = Set<Int64>()
-        let existing = Dictionary(detail.songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        for edit in edits.sorted(by: { $0.revision < $1.revision }) {
-            let id = edit.songID
-            times[id] = edit.date
-            if edit.liked {
-                let wasPresent = order.contains(id)
-                if !wasPresent {
-                    let date = (edit.date ?? .distantPast).timeIntervalSinceReferenceDate
-                    let index = order.firstIndex { (times[$0] ?? .distantPast).timeIntervalSinceReferenceDate <= date } ?? order.endIndex
-                    order.insert(id, at: index)
-                }
-                if existing[id] != nil || songs[id] != nil {
-                    loaded.insert(id)
-                    fetched.insert(id)
-                    unfetchedAdded.remove(id)
-                } else if !wasPresent {
-                    unfetchedAdded.insert(id)
-                }
-            } else {
-                order.removeAll { $0 == id }
-                loaded.remove(id)
-                fetched.remove(id)
-                unfetchedAdded.remove(id)
-            }
-        }
-        let values = order.compactMap { loaded.contains($0) ? (existing[$0] ?? songs[$0]) : nil }
-        let leadingPrefix = order.prefix { fetched.contains($0) || unfetchedAdded.contains($0) }
-        let loadedCount = leadingPrefix.filter { fetched.contains($0) }.count
-        return NeteasePlaylistDetail(playlist: detail.playlist, songs: values, addedTimes: times,
-                                     trackIDs: order, loadedTrackCount: loadedCount)
-    }
-
-
-    private struct Summary: Codable, Sendable {
-        let playlists: [NeteaseMusicPlaylist]
-        let liked: Set<Int64>
-        let times: [Int64: Date]
-        let favoritesPreview: NeteasePlaylistDetail?
-        var hasCompleteLikes: Bool?
-        var individuallyKnownLikes: Set<Int64>?
-    }
-    private func summarySnapshot() -> Summary {
-        let favorites = playlists.first(where: \.isFavorites).flatMap { details[$0.id] }.map(Self.firstPage)
-        return Summary(playlists: playlists, liked: confirmedLikes, times: confirmedLikeDates, favoritesPreview: favorites,
-                       hasCompleteLikes: hasCompleteLikes, individuallyKnownLikes: individuallyKnownLikes)
-    }
-    func saveSummary() {
-        save(summarySnapshot(), key: "library")
-    }
-    func save<Value: Encodable & Sendable>(_ value: Value, key: String) {
-        guard let userID else { return }
-        cacheWriter.save(value, scope: String(userID), key: key) { [weak self] error in
-            self?.error = "缓存保存失败：\(error.localizedDescription)"
-            self?.onChange?()
-        }
-    }
-
-    func waitForCacheWrites() async { await cacheWriter.flush() }
 }

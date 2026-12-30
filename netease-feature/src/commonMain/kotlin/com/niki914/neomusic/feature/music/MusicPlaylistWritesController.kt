@@ -15,6 +15,8 @@ import com.niki914.neomusic.feature.infra.FeatureClock
 import com.niki914.neomusic.feature.infra.SessionScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 internal class MusicPlaylistWritesController(
     private val catalogGateway: CatalogGateway,
@@ -199,6 +201,31 @@ internal class MusicPlaylistWritesController(
         } finally {
             if (sessionScope.isCurrent(revision)) writingPlaylistIds.remove(playlistId)
         }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    suspend fun confirmedEditingOrder(id: Long): List<Long> {
+        val ownerId = userIdProvider() ?: throw DomainError.AuthenticationRequired
+        val revision = sessionScope.revision
+        val existing = details[id]
+        val detail = runAuthorizedValue { cred ->
+            catalogGateway.playlistDetail(
+                id = id,
+                credential = cred,
+                trackLimit = maxOf(existing?.nextOffset ?: 0, PlaylistDetail.INITIAL_PAGE_SIZE),
+                prefetched = existing?.tracks.orEmpty(),
+            )
+        } as PlaylistDetail
+        currentCoroutineContext().ensureActive()
+        if (!sessionScope.isCurrent(revision)) throw CancellationException("Session invalidated")
+        val ids = detail.trackIds
+        if (detail.playlist.id != id || !detail.playlist.isManageable(ownerId) ||
+            ids == null || ids.size != detail.playlist.trackCount
+        ) {
+            throw PlaylistWriteFailure.Message("无法确认歌单的编辑权限或完整曲序，请刷新后再试。")
+        }
+        applyDetail(detail, true, null)
+        return ids
     }
 
     @Suppress("UNCHECKED_CAST")

@@ -228,70 +228,6 @@ final class NeteaseDownloadTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(store.userID, 1)
         XCTAssertNil(app.downloads.storageRestoreError)
     }
-    @MainActor func testTrialAndWrongIdentityFallBackToCompleteSource() async throws {
-        let client = client([
-            #"{"code":200,"data":{"id":12,"url":"https://example.com/trial","level":"hires","type":"ncm","freeTrialInfo":{}}}"#,
-            #"{"code":200,"data":{"id":99,"url":"https://example.com/wrong","level":"lossless","type":"flac"}}"#,
-            #"{"code":200,"data":{"id":12,"url":"http://example.com/song","level":"exhigh","type":"mp3","size":200}}"#
-        ])
-        let result = try await client.downloadSource(id: 12, quality: .hiRes, credential: saved().credential)
-        XCTAssertEqual(result.quality, .high); XCTAssertEqual(result.url.scheme, "https"); XCTAssertEqual(result.size, 200)
-        XCTAssertEqual(NeteaseReplySequenceProtocol.state.withLock { $0.paths.count }, 3)
-        XCTAssertTrue(NeteaseReplySequenceProtocol.state.withLock { $0.paths.allSatisfy { $0.contains("/download/") } })
-    }
-    @MainActor func testUnavailableDownloadNeverFallsBackToPlayerEndpoint() async throws {
-        let client = client([#"{"code":200,"data":null}"#])
-        do { _ = try await client.downloadSource(id: 12, quality: .standard, credential: saved().credential); XCTFail() }
-        catch { XCTAssertTrue(error is NeteaseDownloadError) }
-        XCTAssertEqual(NeteaseReplySequenceProtocol.state.withLock { $0.paths.count }, 1)
-    }
-    @MainActor func testDownloadSourceSkipsNonTagLibWritableFormatsAndFallsBack() async throws {
-        let fallbackClient = client([
-            #"{"code":200,"data":{"id":12,"url":"https://example.com/song.m4a","level":"hires","type":"m4a","size":500}}"#,
-            #"{"code":200,"data":{"id":12,"url":"https://example.com/song.ogg","level":"lossless","type":"ogg","size":400}}"#,
-            #"{"code":200,"data":{"id":12,"url":"https://example.com/song.aac","level":"exhigh","type":"aac","size":300}}"#,
-            #"{"code":200,"data":{"id":12,"url":"https://example.com/song.mp3","level":"standard","type":"mp3","size":200}}"#
-        ])
-        let source = try await fallbackClient.downloadSource(id: 12, quality: .hiRes, credential: saved().credential)
-        XCTAssertEqual(source.type, "mp3")
-        XCTAssertEqual(source.quality, .standard)
-        XCTAssertEqual(source.size, 200)
-        XCTAssertEqual(NeteaseReplySequenceProtocol.state.withLock { $0.paths.count }, 4)
-
-        let wavOnlyClient = client([
-            #"{"code":200,"data":{"id":12,"url":"https://example.com/song.wav","level":"standard","type":"wav","size":900}}"#
-        ])
-        do {
-            _ = try await wavOnlyClient.downloadSource(id: 12, quality: .standard, credential: saved().credential)
-            XCTFail("Expected non-TagLib-writable format to be rejected")
-        } catch {
-            XCTAssertEqual(error as? NeteaseDownloadError, .unavailable)
-        }
-    }
-    @MainActor func testSongPlanningReadsAllBatchesAndOmitsMissingIdentities() async throws {
-        let client = client(Array(repeating: #"{"code":200,"songs":[]}"#, count: 3))
-        let result = try await client.downloadSongs(ids: Array(1...201) + [1], credential: saved().credential)
-        XCTAssertTrue(result.isEmpty)
-        XCTAssertEqual(NeteaseReplySequenceProtocol.state.withLock { $0.paths.count }, 3)
-    }
-    @MainActor func testSongPlanningKeepsArtistIdentityAndAlbumYearForOfflineLibrary() async throws {
-        let previousZone = NSTimeZone.default
-        NSTimeZone.default = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
-        defer { NSTimeZone.default = previousZone }
-        let client = client([
-            #"{"code":200,"songs":[{"id":12,"name":"Song","ar":[{"id":7,"name":"Artist"}],"al":{"id":3,"name":"Album"},"dt":60000}]}"#,
-            #"""
-            {"code":200,"album":{"id":3,"name":"Album","size":1,"publishTime":1672502400000},
-             "songs":[{"id":12,"name":"Song","ar":[{"id":7,"name":"Artist"}],"al":{"id":3,"name":"Album"},"dt":60000}]}
-            """#
-        ])
-        let songs = try await client.downloadSongs(ids: [12], credential: saved().credential)
-        let item = try XCTUnwrap(songs.first)
-        XCTAssertEqual(NeteaseReplySequenceProtocol.state.withLock { $0.paths },
-                       ["/eapi/v3/song/detail", "/eapi/v1/album/3"])
-        XCTAssertEqual(item.song.artists?.map(\.id), [7])
-        XCTAssertEqual(item.year, 2023)
-    }
     func testOptionalArtworkBoundsAdvertisedAndStreamedSizes() async {
         let url = URL(string: "https://example.org/cover")!
         for (body, headers, expected): (String, [String: String], Data?) in [
@@ -1371,25 +1307,26 @@ final class NeteaseDownloadTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(index.jobs.isEmpty)
     }
 
-    @MainActor func testDownloadSourceFallsBackToRequestedQualityWhenCloudLevelIsMissing() async throws {
-        let client = client([
-            #"{"code":200,"data":{"id":88001,"url":"http://m7.music.126.net/cloud.mp3","type":"mp3","level":null,"size":4096}}"#
-        ])
-        let source = try await client.downloadSource(id: 88001, quality: .lossless, credential: saved().credential)
-        XCTAssertEqual(source.type, "mp3")
-        XCTAssertEqual(source.quality, .lossless)
-        XCTAssertEqual(source.size, 4096)
-    }
-
-    @MainActor func testCloudDownloadPlanningSkipsZeroAlbumIDAndStripsPlaceholderTags() async throws {
-        let client = client([
-            #"{"code":200,"songs":[{"id":88001,"name":"云盘无标签","ar":[{"id":0,"name":null}],"al":{"id":0,"name":null,"picUrl":null},"dt":60000}]}"#
-        ])
-        let planned = try await client.downloadSongs(ids: [88001], credential: saved().credential)
-        let item = try XCTUnwrap(planned.first)
-        XCTAssertEqual(NeteaseReplySequenceProtocol.state.withLock(\.paths), ["/eapi/v3/song/detail"])
-        XCTAssertNil(item.song.albumID)
-        XCTAssertNil(item.song.artists)
+    @MainActor func testCloudDownloadStripsPlaceholderTagsAndUsesUnclassifiedPath() async throws {
+        let item = NeteaseDownloadSong(
+            song: NeteaseMusicSong(
+                id: 88001,
+                title: "云盘无标签",
+                artist: "",
+                album: "",
+                artworkURL: nil,
+                duration: 60,
+                unavailable: false,
+                artists: nil,
+                albumID: nil,
+                trackNumber: nil,
+                discNumber: nil
+            ),
+            albumArtist: "",
+            trackNumber: 0,
+            discNumber: 0,
+            year: nil
+        )
 
         let root = try directory()
         let jobID = UUID()

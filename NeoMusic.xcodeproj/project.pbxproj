@@ -175,6 +175,7 @@
 		BF52B7490EF31F516043278E /* AutoMixTransitionOverlapScorer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 420A0F8B8B0837CC245861F7 /* AutoMixTransitionOverlapScorer.swift */; };
 		BF677FA3B26A6C000F9D14D9 /* AccountAvatar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D33D4318C8EA9D2B4CE3729 /* AccountAvatar.swift */; };
 		BFA1CED007C796FC13C57B69 /* LocalLibraryRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97CE48CD90FD8D0292760FE3 /* LocalLibraryRuntime.swift */; };
+		C019E0012026123000000003 /* NeoMusicCore in Frameworks */ = {isa = PBXBuildFile; productRef = C019E0012026123000000002 /* NeoMusicCore */; };
 		C0A18DA1E78EB05A6B0DA721 /* LibraryRecentAdditions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E4EED48E2C9ABEF2CDDD2BD /* LibraryRecentAdditions.swift */; };
 		C0B6C5DE51AAD85AFFD08034 /* LibraryAppTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED74E7BDB9A57DCD0F5AF0F3 /* LibraryAppTabs.swift */; };
 		C1C81FF67D8DDC07164A22EB /* PlaylistLibraryOnlineCollections.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4459DEA7650431A0953A2FB /* PlaylistLibraryOnlineCollections.swift */; };
@@ -491,6 +492,7 @@
 				8344B3EB084B2925DCAC8C86 /* AudioTagBridge in Frameworks */,
 				118C29A25E59C97B49021DD4 /* FrontAMPages in Frameworks */,
 				3A3527C872156EE2F0B3A12C /* Nuke in Frameworks */,
+				C019E0012026123000000003 /* NeoMusicCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -956,6 +958,7 @@
 				15BA51EB2A8C3B90A636BCC4 /* AudioTagBridge */,
 				7703F7DD2793D36942AEE3C1 /* FrontAMPages */,
 				71D88B6110CCAE92DDD50367 /* Nuke */,
+				C019E0012026123000000002 /* NeoMusicCore */,
 			);
 			productName = NeoMusic;
 			productReference = AFE814DF062BCE6616BFB333 /* NeoMusic.app */;
@@ -1024,6 +1027,7 @@
 				998860E0D22C944E36B29EBE /* XCRemoteSwiftPackageReference "Nuke" */,
 				F69566D29C681BE03FB0D9A4 /* XCLocalSwiftPackageReference "Packages/AudioTags" */,
 				8735612A08153C26F685B15B /* XCLocalSwiftPackageReference "Packages/FFmpegAudio" */,
+				C019E0012026123000000001 /* XCLocalSwiftPackageReference "shared-apple" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 23D3786D2FD177BD7D1A0DFF /* Products */;
@@ -1314,7 +1318,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 0.3.4;
-				PRODUCT_BUNDLE_IDENTIFIER = com.elsterlee.NeoMusic.Widget;
+				PRODUCT_BUNDLE_IDENTIFIER = com.elsterlee.NeoMusic.kmp.Widget;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -1433,7 +1437,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 0.3.4;
-				PRODUCT_BUNDLE_IDENTIFIER = com.elsterlee.NeoMusic.Widget;
+				PRODUCT_BUNDLE_IDENTIFIER = com.elsterlee.NeoMusic.kmp.Widget;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -1456,7 +1460,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.3.4;
-				PRODUCT_BUNDLE_IDENTIFIER = com.elsterlee.NeoMusic;
+				PRODUCT_BUNDLE_IDENTIFIER = com.elsterlee.NeoMusic.kmp;
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = "NeoMusic/NeoMusic-Bridging-Header.h";
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -1536,7 +1540,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.3.4;
-				PRODUCT_BUNDLE_IDENTIFIER = com.elsterlee.NeoMusic;
+				PRODUCT_BUNDLE_IDENTIFIER = com.elsterlee.NeoMusic.kmp;
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = "NeoMusic/NeoMusic-Bridging-Header.h";
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -1588,6 +1592,10 @@
 		8735612A08153C26F685B15B /* XCLocalSwiftPackageReference "Packages/FFmpegAudio" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/FFmpegAudio;
+		};
+		C019E0012026123000000001 /* XCLocalSwiftPackageReference "shared-apple" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "shared-apple";
 		};
 		F69566D29C681BE03FB0D9A4 /* XCLocalSwiftPackageReference "Packages/AudioTags" */ = {
 			isa = XCLocalSwiftPackageReference;
@@ -1664,6 +1672,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = BD7435D2A47674B9E2D3B59B /* XCRemoteSwiftPackageReference "FrontAM" */;
 			productName = FrontAMNavigation;
+		};
+		C019E0012026123000000002 /* NeoMusicCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C019E0012026123000000001 /* XCLocalSwiftPackageReference "shared-apple" */;
+			productName = NeoMusicCore;
 		};
 		EDE3D0667ACAF4A60F883490 /* FFmpegAudio */ = {
 			isa = XCSwiftPackageProductDependency;

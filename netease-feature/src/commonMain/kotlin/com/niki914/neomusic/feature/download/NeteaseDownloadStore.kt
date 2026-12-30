@@ -106,9 +106,10 @@ class NeteaseDownloadStore(
     internal var eventsBeforeRestore = mutableListOf<DownloadTransportEvent>()
 
     internal var changingSession = false
-    internal var changingNetwork = false
+    var changingNetwork = false
     internal var hasActivated = false
     internal var persistenceJob: Deferred<Unit>? = null
+    private var resumeBackgroundSessionHandler: BackgroundSessionResumer? = null
 
     private val transportEventsJob: Job
 
@@ -132,6 +133,10 @@ class NeteaseDownloadStore(
 
     override fun setOnAuthenticationRequired(handler: (suspend () -> Unit)?) {
         sessionScope.onAuthenticationRequired = handler
+    }
+
+    fun setResumeBackgroundSessionHandler(handler: BackgroundSessionResumer?) {
+        resumeBackgroundSessionHandler = handler
     }
 
     override fun updateNonCellularPath(unavailable: Boolean) {
@@ -177,6 +182,7 @@ class NeteaseDownloadStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun setQuality(newQuality: AudioQuality) {
         qualityModified = true
         if (quality == newQuality) return
@@ -185,6 +191,7 @@ class NeteaseDownloadStore(
         syncState()
     }
 
+    @Throws(Exception::class)
     suspend fun setAllowsCellular(allowed: Boolean) {
         allowsCellularModified = true
         val changed = allowsCellular != allowed
@@ -195,24 +202,32 @@ class NeteaseDownloadStore(
         coordinator.restartTransfersForNetworkPolicy()
     }
 
+    @Throws(Exception::class)
     suspend fun enqueueTracks(trackIds: List<Long>, localPlaylistId: String? = null) =
         planner.enqueueTracks(trackIds, localPlaylistId)
 
+    @Throws(Exception::class)
     suspend fun enqueueAlbum(albumId: Long) = planner.enqueueAlbum(albumId)
 
+    @Throws(Exception::class)
     suspend fun enqueuePlaylist(playlistId: Long) = planner.enqueuePlaylist(playlistId)
 
+    @Throws(Exception::class)
     suspend fun stopCollection(key: String) = remover.stopCollection(key)
 
+    @Throws(Exception::class)
     suspend fun removeCollection(key: String) = remover.removeCollection(key)
 
     fun playlistTracksRemoved(key: String, trackIds: Set<Long>) = remover.playlistTracksRemoved(key, trackIds)
 
+    @Throws(Exception::class)
     suspend fun stopTrackSelection(trackIds: List<Long>, localPlaylistId: String? = null) =
         remover.stopTrackSelection(trackIds, localPlaylistId)
 
+    @Throws(Exception::class)
     suspend fun stop(trackIds: List<Long>) = remover.stop(trackIds)
 
+    @Throws(Exception::class)
     suspend fun remove(trackIds: List<Long>) = remover.remove(trackIds)
 
     fun ownedSources(trackId: Long): Set<String> {
@@ -255,6 +270,7 @@ class NeteaseDownloadStore(
         return musicFs.resolvePath(path)
     }
 
+    @Throws(Exception::class)
     suspend fun waitForProcessing() {
         while (workers.isNotEmpty()) {
             workers.values.toList().forEach { it.join() }
@@ -262,9 +278,11 @@ class NeteaseDownloadStore(
         awaitPersistenceQuietly()
     }
 
+    @Throws(Exception::class)
     suspend fun finishBackgroundDelivery(deliveredIds: Set<String>) =
         coordinator.finishBackgroundDelivery(deliveredIds)
 
+    @Throws(Exception::class)
     suspend fun reconcileFiles() {
         val snapshot = records.toMap()
         val available = withContext(ioDispatcher) { DownloadPathAndCommit.availableTrackIds(musicFs, snapshot) }
@@ -288,6 +306,7 @@ class NeteaseDownloadStore(
         return true
     }
 
+    @Throws(Exception::class)
     suspend fun refreshDownloadedStorage() {
         restore()
         currentCoroutineContext().ensureActive()
@@ -396,7 +415,7 @@ class NeteaseDownloadStore(
     }
 
     internal suspend fun invokeResumeBackgroundSession() {
-        resumeBackgroundSession?.invoke()
+        resumeBackgroundSessionHandler?.resume() ?: resumeBackgroundSession?.invoke()
     }
 
     internal fun syncState() {

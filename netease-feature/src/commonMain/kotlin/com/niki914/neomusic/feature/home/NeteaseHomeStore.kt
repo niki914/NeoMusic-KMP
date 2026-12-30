@@ -250,7 +250,9 @@ class NeteaseHomeStore(
     }
 
     override suspend fun refreshAfterLogin() = refresh(force = true)
+    @Throws(Exception::class)
     suspend fun refresh(force: Boolean = true) = refreshCoordinator.refresh(force)
+    @Throws(Exception::class)
     suspend fun retry(source: HomeRetrySource) = refreshCoordinator.retry(source)
 
     fun updateLikedTracks(
@@ -277,36 +279,53 @@ class NeteaseHomeStore(
         return true
     }
 
+    @Throws(Exception::class)
     suspend fun restoreCachedTracks(ids: Set<Long>): List<Track> = content.restoreCachedTracks(ids) { trackCatalog }
+    @Throws(Exception::class)
     suspend fun loadDailySnapshot(id: String): DailySnapshot? = content.loadDailySnapshot(id)
+    @Throws(Exception::class)
     suspend fun loadStyleDailySnapshot(force: Boolean = false): StyleDailySnapshot = content.loadStyleDailySnapshot(force)
+    @Throws(Exception::class)
     suspend fun selectStyleDailyTag(categoryId: Long, tagIds: List<Long>, fallbackTags: List<StyleTag> = emptyList()): StyleDailySnapshot =
         content.selectStyleDailyTag(categoryId, tagIds, fallbackTags)
+    @Throws(Exception::class)
     suspend fun ensureStyleCategoriesLoaded() = content.ensureStyleCategoriesLoaded()
 
+    @Throws(Exception::class)
     suspend fun restoreCachedDetail(id: Long, publish: Boolean = true): PlaylistDetail? = details.restoreCachedDetail(id, publish)
+    @Throws(Exception::class)
     suspend fun detail(id: Long, force: Boolean = false): PlaylistDetail = details.detail(id, force)
+    @Throws(Exception::class)
     suspend fun loadMoreDetail(id: Long): PlaylistDetail = details.loadMoreDetail(id)
+    @Throws(Exception::class)
     suspend fun completeDetail(id: Long): PlaylistDetail = details.completeDetail(id)
+    @Throws(Exception::class)
     suspend fun playlistArtworkFile(id: Long): String? = details.playlistArtworkFile(id)
+    @Throws(Exception::class)
     suspend fun cachedPlaylistCoverFile(id: Long, owner: Long): String? = details.cachedPlaylistCoverFile(id, owner)
 
+    @Throws(Exception::class)
     suspend fun performQuickAction(
         action: HomeQuickAction,
         currentTrackId: Long? = null,
         prependSeedIfNotPlaying: Boolean = false,
     ): HomeQuickActionResult = quickActions.performQuickAction(action, currentTrackId, prependSeedIfNotPlaying)
 
+    @Throws(Exception::class)
     suspend fun performSimilarArtistStation(cardId: String, artistIds: List<Long>): List<Track> =
         similarStations.performSimilarArtistStation(cardId, artistIds)
 
+    @Throws(Exception::class)
     suspend fun performSimilarSongStation(cardId: String, trackIds: List<Long>): List<Track> =
         similarStations.performSimilarSongStation(cardId, trackIds)
 
+    @Throws(Exception::class)
     suspend fun heartRecommendations(seedId: Long): List<Track> = quickActions.heartRecommendations(seedId)
+    @Throws(Exception::class)
     suspend fun nextRoamingTracks(): List<Track> = roaming.nextRoamingTracks()
     fun consumeRoamingBatch(id: String) = roaming.consumeRoamingBatch(id)
 
+    @Throws(Exception::class)
     suspend fun nextSimilarRoamingTracks(
         sourceType: SimilarRoamingSourceType,
         sourceIds: List<Long>,
@@ -315,7 +334,9 @@ class NeteaseHomeStore(
     ): List<Track> = roaming.nextSimilarRoamingTracks(sourceType, sourceIds, relaySeedIds, excluding)
 
     fun cachedArtworkUrl(remote: String): String? = artworkLoader.cachedUrl(remote)
+    @Throws(Exception::class)
     suspend fun cachedArtworkFile(remote: String): String? = artworkLoader.cachedFilePath(remote)
+    @Throws(Exception::class)
     suspend fun resolveArtworkFile(remote: String, cachedOnly: Boolean = false): String? =
         artworkLoader.resolveFile(remote, cachedOnly)
 
@@ -364,9 +385,10 @@ class NeteaseHomeStore(
         return job
     }
 
+    @Throws(Exception::class)
     suspend fun flush() = persistence.flush()
 
-    private fun setDetail(id: Long, detail: PlaylistDetail) {
+    fun setDetail(id: Long, detail: PlaylistDetail) {
         updateState { copy(cachedDetails = cachedDetails + (id to detail), detailsRevision = detailsRevision + 1L) }
     }
 

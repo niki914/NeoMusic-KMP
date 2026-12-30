@@ -9,33 +9,6 @@ import XCTest
 @testable import NeoMusic
 
 final class NeteaseAccountClientTests: XCTestCase, @unchecked Sendable {
-    func testSharedAESRoundTripsECBAndCBCAndRejectsInvalidCiphertext() throws {
-        let key = Data("0123456789abcdef".utf8)
-        let plaintext = Data("Netease shared AES fixture".utf8)
-        for iv in [nil, Data("0102030405060708".utf8)] {
-            let encrypted = try XCTUnwrap(NeteaseAES.crypt(plaintext, key: key, iv: iv, operation: CCOperation(kCCEncrypt)))
-            XCTAssertEqual(NeteaseAES.crypt(encrypted, key: key, iv: iv, operation: CCOperation(kCCDecrypt)), plaintext)
-            XCTAssertNil(NeteaseAES.crypt(Data([0]), key: key, iv: iv, operation: CCOperation(kCCDecrypt)))
-        }
-    }
-
-    func testAuthenticatedRedirectsRequireSameOriginWithOrWithoutAuxiliaryCookie() throws {
-        let origin = URL(string: "https://music.163.com")!
-        let jar = try XCTUnwrap(URLSessionConfiguration.ephemeral.httpCookieStorage)
-        let auxiliary = cookie("NMTID", "fixture")
-        jar.setCookie(auxiliary)
-        for value in [nil, auxiliary] {
-            let policy = try XCTUnwrap(NeteaseAccountClient.CookieScopedRedirects(authenticated: true, cookie: value, storage: jar))
-            XCTAssertTrue(policy.allows(from: origin, to: origin.appendingPathComponent("account")))
-            XCTAssertFalse(policy.allows(from: origin, to: URL(string: "https://example.org")))
-            XCTAssertFalse(policy.allows(from: origin, to: URL(string: "http://music.163.com")))
-            XCTAssertFalse(policy.allows(from: origin, to: URL(string: "https://music.163.com:444")))
-        }
-        jar.deleteCookie(auxiliary)
-        let expired = try XCTUnwrap(NeteaseAccountClient.CookieScopedRedirects(authenticated: true, cookie: auxiliary, storage: jar))
-        XCTAssertFalse(expired.allows(from: origin, to: origin))
-    }
-
     func testCredentialAcceptsOnlyLiveCookiesFromExactNeteaseDomains() throws {
         let credential = try NeteaseCredential(cookies: [
             cookie("MUSIC_U", "foreign", domain: "evil163.com"),
@@ -65,64 +38,6 @@ final class NeteaseAccountClientTests: XCTestCase, @unchecked Sendable {
         XCTAssertThrowsError(try JSONDecoder().decode(NeteaseCredential.self, from: Data(#"{"musicU":""}"#.utf8)))
     }
 
-    @MainActor func testEphemeralConfigurationAndEncryptedAccountRequest() throws {
-        let configuration = NeteaseAccountClient.sessionConfiguration()
-        XCTAssertNil(configuration.httpCookieStorage)
-        XCTAssertNil(configuration.urlCredentialStorage)
-        XCTAssertNil(configuration.urlCache)
-        XCTAssertFalse(configuration.httpShouldSetCookies)
-        let credential = try NeteaseCredential(musicU: "fixture-token", csrf: "fixture-csrf")
-        let request = try NeteaseAccountClient(deviceID: "fixture-device").makeRequest(credential: credential)
-        XCTAssertEqual(request.url?.absoluteString, "https://interface.music.163.com/eapi/w/nuser/account/get")
-        XCTAssertEqual(request.httpMethod, "POST")
-        XCTAssertFalse(request.httpShouldHandleCookies)
-        XCTAssertEqual(request.cachePolicy, .reloadIgnoringLocalCacheData)
-        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded")
-        let cookies = try XCTUnwrap(request.value(forHTTPHeaderField: "Cookie"))
-        XCTAssertTrue(cookies.contains("MUSIC_U=fixture-token"))
-        XCTAssertTrue(cookies.contains("os=pc"))
-        XCTAssertTrue(cookies.contains("appver=3.1.17.204416"))
-        XCTAssertFalse(cookies.contains("NMTID="))
-        XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)")
-        let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
-        XCTAssertTrue(body.hasPrefix("params="))
-        XCTAssertFalse(body.contains("fixture-token"))
-        let framed = try decrypt(String(body.dropFirst("params=".count)))
-        let parts = framed.components(separatedBy: "-36cd479b6b5-")
-        XCTAssertEqual(parts.count, 3)
-        guard parts.count == 3 else { return }
-        XCTAssertEqual(parts[0], "/api/w/nuser/account/get")
-        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(parts[1].utf8)) as? [String: Any])
-        let header = try XCTUnwrap(payload["header"] as? [String: String])
-        XCTAssertEqual(header["MUSIC_U"], "fixture-token")
-        XCTAssertEqual(header["__csrf"], "fixture-csrf")
-        XCTAssertEqual(header["deviceId"], "fixture-device")
-        XCTAssertEqual(header["os"], "pc")
-        XCTAssertEqual(header["osver"], "Microsoft-Windows-10-Professional-build-19045-64bit")
-        XCTAssertEqual(header["appver"], "3.1.17.204416")
-        XCTAssertEqual(header["channel"], "netease")
-        XCTAssertEqual(header["versioncode"], "140")
-        XCTAssertEqual(header["resolution"], "1920x1080")
-        XCTAssertNil(header["NMTID"])
-        XCTAssertEqual(payload["e_r"] as? Bool, false)
-        let expectedDigest = Insecure.MD5.hash(data: Data("nobody\(parts[0])use\(parts[1])md5forencrypt".utf8))
-            .map { String(format: "%02x", $0) }.joined()
-        XCTAssertEqual(parts[2], expectedDigest)
-
-        let playbackRequest = try NeteaseAccountClient(deviceID: "fixture-device")
-            .makeRequest(credential: credential, path: "/api/song/enhance/player/url/v1", profile: .playback)
-        let playbackHeader = try eapiHeader(of: playbackRequest)
-        XCTAssertEqual(playbackHeader["os"], "ios")
-        XCTAssertEqual(playbackHeader["appver"], "9.0.90")
-
-        let clientLogRequest = try NeteaseAccountClient(deviceID: "fixture-device")
-            .makeRequest(credential: credential, path: "/api/feedback/weblog", profile: .clientLog)
-        XCTAssertEqual(clientLogRequest.url?.absoluteString, "https://clientlog.music.163.com/eapi/feedback/weblog")
-        let clientLogHeader = try eapiHeader(of: clientLogRequest)
-        XCTAssertEqual(clientLogHeader["os"], "osx")
-        XCTAssertEqual(clientLogHeader["appver"], "3.1.17.204416")
-    }
-
     func testPersistedDeviceIDRemainsStableAcrossClientInstances() throws {
         let suiteName = "netease-device-id-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -132,80 +47,6 @@ final class NeteaseAccountClientTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(first.deviceID.count, 52)
         XCTAssertEqual(first.deviceID, second.deviceID)
         XCTAssertEqual(defaults.string(forKey: AppDefaultsKey.neteaseDeviceID), first.deviceID)
-    }
-
-    @MainActor func testServerNMTIDIsReusedAcrossWebAndEAPIForSameCredential() async throws {
-        let (client, session) = makeClient(body: #"{"code":200,"profile":{"userId":7,"nickname":"Name"}}"#)
-        defer { session.invalidateAndCancel() }
-        let credential = try credential()
-        let other = try NeteaseCredential(musicU: "other-credential")
-        let token = "issued+value=="
-        let initial = try client.makeWebRequest(path: "/api/album/sub", fields: [:], credential: credential)
-        XCTAssertFalse(initial.value(forHTTPHeaderField: "Cookie")?.contains("NMTID=\(token)") == true)
-
-        NeteaseAccountURLProtocol.state.withLock {
-            $0.headers = ["set-cookie": "NMTID=\(token); Domain=.music.163.com; Path=/; Secure; HttpOnly"]
-        }
-        _ = try await client.requestWeb(path: "/api/album/sub", fields: [:], credential: credential)
-        NeteaseAccountURLProtocol.state.withLock { $0.headers = [:] }
-
-        for profile in [NeteaseAccountClient.EAPIProfile.account, .playback, .search] {
-            let request = try client.makeRequest(credential: credential, profile: profile)
-            XCTAssertEqual(try eapiHeader(of: request)["NMTID"], token)
-            XCTAssertTrue(request.value(forHTTPHeaderField: "Cookie")?.contains("NMTID=\(token)") == true)
-        }
-        _ = try await client.profile(credential: credential)
-        _ = try await client.requestWeb(path: "/api/album/sub", fields: [:], credential: credential)
-        let sentCookies = NeteaseAccountURLProtocol.state.withLock { $0.sentCookies }
-        XCTAssertEqual(sentCookies.map { $0.contains("NMTID=\(token)") }, [false, true, true])
-
-        for credential in [other, nil] {
-            let request = try client.makeRequest(credential: credential)
-            XCTAssertNil(try eapiHeader(of: request)["NMTID"])
-            XCTAssertFalse(request.value(forHTTPHeaderField: "Cookie")?.contains("NMTID=") == true)
-        }
-        client.clearSessionCookies(for: credential)
-        XCTAssertNil(try eapiHeader(of: client.makeRequest(credential: credential))["NMTID"])
-    }
-
-    @MainActor func testNMTIDHonorsHostPathAndServerDeletion() async throws {
-        let (client, session) = makeClient(body: #"{"code":200,"profile":{"userId":7,"nickname":"Name"}}"#)
-        defer { session.invalidateAndCancel() }
-        let credential = try credential()
-        NeteaseAccountURLProtocol.state.withLock {
-            $0.headers = ["Set-Cookie": "NMTID=host-only; Path=/eapi/w; Secure"]
-        }
-        _ = try await client.profile(credential: credential)
-        XCTAssertEqual(try eapiHeader(of: client.makeRequest(credential: credential))["NMTID"], "host-only")
-
-        let web = try client.makeWebRequest(path: "/api/album/sub", fields: [:], credential: credential)
-        let otherPath = try client.makeRequest(credential: credential, path: "/api/artist/sub")
-        XCTAssertFalse(web.value(forHTTPHeaderField: "Cookie")?.contains("NMTID=host-only") == true)
-        XCTAssertNil(try eapiHeader(of: otherPath)["NMTID"])
-
-        NeteaseAccountURLProtocol.state.withLock {
-            $0.headers = ["Set-Cookie": "NMTID=; Path=/eapi/w; Max-Age=0; Secure"]
-        }
-        _ = try await client.profile(credential: credential)
-        XCTAssertNil(try eapiHeader(of: client.makeRequest(credential: credential))["NMTID"])
-    }
-
-    @MainActor func testClearedSessionDoesNotAcceptLateResponseIntoNewCookieStorage() async throws {
-        let (client, session) = makeClient(body: #"{"code":200,"profile":{"userId":7,"nickname":"Name"}}"#)
-        defer { session.invalidateAndCancel() }
-        let credential = try credential()
-        let started = expectation(description: "Old request started")
-        NeteaseAccountURLProtocol.state.withLock {
-            $0.wait = true
-            $0.started = started
-            $0.headers = ["Set-Cookie": "NMTID=old; Path=/; Secure"]
-        }
-        let request = Task { try await client.profile(credential: credential) }
-        await fulfillment(of: [started], timeout: 2)
-        client.clearSessionCookies(for: credential)
-        NeteaseAccountURLProtocol.finishPending()
-        _ = try await request.value
-        XCTAssertNil(try eapiHeader(of: client.makeRequest(credential: credential))["NMTID"])
     }
 
     @MainActor func testProfileDecodesStableIdentityAndOptionalAvatar() async throws {
@@ -270,153 +111,6 @@ final class NeteaseAccountClientTests: XCTestCase, @unchecked Sendable {
         }
     }
 
-    @MainActor func testRawEAPINormalizesMalformedResponses() async throws {
-        let cases: [(String, NeteaseAccountError)] = [
-            ("", .emptyResponse(200)),
-            ("<html>Unavailable</html>", .invalidResponse),
-            ("{}", .invalidResponse),
-            (#"{"code":"200"}"#, .invalidResponse)
-        ]
-        for (body, expected) in cases {
-            let (client, session) = makeClient(body: body)
-            defer { session.invalidateAndCancel() }
-            do {
-                _ = try await client.request(path: "/api/test", credential: credential())
-                XCTFail("Accepted malformed EAPI response")
-            } catch { XCTAssertEqual(error as? NeteaseAccountError, expected) }
-        }
-    }
-
-    @MainActor func testTypedEAPINormalizesMalformedEnvelopeAndPayload() async throws {
-        struct Response: Decodable, Sendable { let value: Int }
-        let cases: [(String, NeteaseAccountError)] = [
-            ("", .emptyResponse(200)),
-            ("{}", .invalidResponse),
-            (#"{"code":"200"}"#, .invalidResponse),
-            (#"{"code":200}"#, .invalidResponse),
-            (#"{"code":200,"value":"invalid"}"#, .invalidResponse)
-        ]
-        for (body, expected) in cases {
-            let (client, session) = makeClient(body: body)
-            defer { session.invalidateAndCancel() }
-            do {
-                let _: Response = try await client.decoded(path: "/api/test", fields: [:], credential: credential())
-                XCTFail("Accepted malformed typed EAPI response")
-            } catch { XCTAssertEqual(error as? NeteaseAccountError, expected) }
-        }
-    }
-
-    @MainActor func testRawEAPIPreservesAuthenticationAndServerErrors() async throws {
-        for (body, expected) in [(#"{"code":301}"#, NeteaseAccountError.authenticationRequired),
-                                 (#"{"code":460}"#, .server(460))] {
-            let (client, session) = makeClient(body: body)
-            defer { session.invalidateAndCancel() }
-            do {
-                _ = try await client.request(path: "/api/test", credential: credential())
-                XCTFail("Accepted rejected EAPI response")
-            } catch { XCTAssertEqual(error as? NeteaseAccountError, expected) }
-        }
-    }
-
-    @MainActor func testWEAPINormalizesMalformedResponses() async throws {
-        let cases: [(String, NeteaseAccountError)] = [
-            ("", .emptyResponse(200)),
-            ("<html>Unavailable</html>", .invalidResponse),
-            ("{}", .invalidResponse),
-            (#"{"code":"200"}"#, .invalidResponse)
-        ]
-        for (body, expected) in cases {
-            let (client, session) = makeClient(body: body)
-            defer { session.invalidateAndCancel() }
-            do {
-                _ = try await client.requestWeb(path: "/api/test", fields: [:], credential: credential(), retryEmptyResponse: false)
-                XCTFail("Accepted malformed WEAPI response")
-            } catch { XCTAssertEqual(error as? NeteaseAccountError, expected) }
-        }
-    }
-
-    @MainActor func testDecodeFailureExtractsServerCodeAndMessageInsteadOfInvalidResponse() async throws {
-        struct Response: Decodable, Sendable { let value: Int }
-        let cases: [(String, Int, String)] = [
-            (#"{"code":400,"msg":"参数异常"}"#, 400, "参数异常"),
-            (#"{"code":200,"message":"服务暂不可用"}"#, 200, "服务暂不可用")
-        ]
-        for (body, code, message) in cases {
-            let (client, session) = makeClient(body: body)
-            defer { session.invalidateAndCancel() }
-            do {
-                let _: Response = try await client.decoded(path: "/api/test", fields: [:], credential: credential())
-                XCTFail("Expected server message error")
-            } catch let error as NeteaseWebResponseError {
-                XCTAssertEqual(error, NeteaseWebResponseError(code: code, message: message))
-            }
-        }
-    }
-
-    @MainActor func testWEAPIClassifiesHTTPAuthenticationAndOtherStatusFailures() async throws {
-        for (status, expected) in [(401, NeteaseAccountError.authenticationRequired), (403, .http(403)), (503, .http(503))] {
-            let (client, session) = makeClient(status: status)
-            defer { session.invalidateAndCancel() }
-            do {
-                _ = try await client.requestWeb(path: "/api/test", fields: [:], credential: credential())
-                XCTFail("Accepted HTTP failure")
-            } catch { XCTAssertEqual(error as? NeteaseAccountError, expected) }
-        }
-    }
-
-    @MainActor func testWEAPIClassifiesBusinessAuthenticationAndPreservesOtherErrors() async throws {
-        let credential = try credential()
-        for body in [
-            #"{"code":301}"#,
-            #"{"code":301,"message":null,"msg":"  "}"#,
-            #"{"code":301,"message":"请先登录。"}"#,
-            #"{"code":301,"msg":"Session expired"}"#,
-            #"{"code":401,"message":"专辑暂不支持收藏"}"#,
-            #"{"code":401,"message":1}"#
-        ] {
-            let (client, session) = makeClient(body: body)
-            defer { session.invalidateAndCancel() }
-            do {
-                _ = try await client.requestWeb(path: "/api/test", fields: [:], credential: credential)
-                XCTFail("Accepted business authentication failure")
-            } catch { XCTAssertEqual(error as? NeteaseAccountError, .authenticationRequired) }
-        }
-        for (body, code, message) in [
-            (#"{"code":301,"msg":"专辑暂不支持收藏"}"#, 301, "专辑暂不支持收藏"),
-            (#"{"code":301,"message":" ","msg":"暂时无法收藏"}"#, 301, "暂时无法收藏"),
-            (#"{"code":301,"message":"暂时无法收藏","msg":"请先登录"}"#, 301, "暂时无法收藏"),
-            (#"{"code":301,"message":"登录状态正常，但专辑暂不支持收藏"}"#, 301, "登录状态正常，但专辑暂不支持收藏"),
-            (#"{"code":-460,"message":"primary","msg":"fallback"}"#, -460, "primary"),
-            (#"{"code":-460,"msg":"fallback"}"#, -460, "fallback")
-        ] {
-            let (client, session) = makeClient(body: body)
-            defer { session.invalidateAndCancel() }
-            do {
-                _ = try await client.requestWeb(path: "/api/test", fields: [:], credential: credential)
-                XCTFail("Accepted other business failure")
-            } catch {
-                XCTAssertEqual(error as? NeteaseWebResponseError, .init(code: code, message: message))
-            }
-        }
-    }
-
-    @MainActor func testWEAPIPreservesNetworkAndCancellationErrors() async throws {
-        for code in [URLError.Code.notConnectedToInternet, .cancelled] {
-            let (client, session) = makeClient(error: URLError(code))
-            defer { session.invalidateAndCancel() }
-            do {
-                _ = try await client.requestWeb(path: "/api/test", fields: [:], credential: credential())
-                XCTFail("Accepted URLSession failure")
-            } catch {
-                if code == .cancelled {
-                    XCTAssertTrue(error is CancellationError)
-                } else {
-                    XCTAssertEqual((error as? URLError)?.code, code)
-                }
-            }
-        }
-    }
-
     @MainActor func testNetworkFailureRetainsURLFailureCode() async throws {
         let (client, session) = makeClient(error: URLError(.notConnectedToInternet))
         defer { session.invalidateAndCancel() }
@@ -478,36 +172,6 @@ final class NeteaseAccountClientTests: XCTestCase, @unchecked Sendable {
         do { _ = try await secondTask.value; XCTFail("Second cancelled request returned a profile") }
         catch { XCTAssertTrue(error is CancellationError) }
         await fulfillment(of: [secondStopped], timeout: 2)
-    }
-
-    func testEmptyEmbeddedPrivilegeDoesNotMaskExternalUnavailablePrivilege() throws {
-        struct Payload: Decodable {
-            let songs: [NeteaseSongPayload.Music]
-            let privileges: NeteaseSongPayload.LossyList<NeteaseSongPayload.Privilege>?
-        }
-        let json = """
-        {
-            "songs": [
-                {"id": 1001, "name": "Unavailable", "status": 0, "privilege": {}},
-                {"id": 1002, "name": "Cloud", "status": 0, "privilege": {}},
-                {"id": 1003, "name": "EmbeddedCloud", "status": 0, "privilege": {"cs": true}},
-                {"id": 1004, "name": "StatusFallback", "status": -200, "privilege": {}}
-            ],
-            "privileges": [
-                {"id": 1001, "st": -200},
-                {"id": 1002, "st": -200, "cs": true},
-                {"id": 1003, "st": -200}
-            ]
-        }
-        """
-        let decoded = try JSONDecoder().decode(Payload.self, from: Data(json.utf8))
-        let privileges = NeteaseSongPayload.privilegeMap([decoded.privileges])
-        let songsByID = Dictionary(uniqueKeysWithValues: decoded.songs.map { ($0.id, $0.model(privileges: privileges)) })
-
-        XCTAssertEqual(songsByID[1001]?.unavailable, true)
-        XCTAssertEqual(songsByID[1002]?.unavailable, false)
-        XCTAssertEqual(songsByID[1003]?.unavailable, false)
-        XCTAssertEqual(songsByID[1004]?.unavailable, true)
     }
 
     private func offlineArtworkSession() -> URLSession {
@@ -826,17 +490,17 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
             id: 501, title: "每日精选歌单", creator: "Creator", creatorID: 1,
             artworkURL: nil, trackCount: 10, isFavorites: false
         )
-        let fallbackFollowed = NeteaseHomeSupplemental.block(
+        let fallbackFollowed = NeteaseHomeSupplementalFixture.block(
             code: "NEOMUSIC_FOLLOWED_RELEASES",
             title: "你关注的艺人新动向",
             resources: [makeResource(type: "album", id: 601, title: "明透", subtitle: "明透")]
         )
-        let fallbackNewSongs = NeteaseHomeSupplemental.block(
+        let fallbackNewSongs = NeteaseHomeSupplementalFixture.block(
             code: "NEOMUSIC_NEW_SONGS",
             title: "新歌速递",
             resources: [.init(song: makeSong(701, title: "新歌一号"))]
         )
-        let fallbackCharts = NeteaseHomeSupplemental.block(
+        let fallbackCharts = NeteaseHomeSupplementalFixture.block(
             code: "NEOMUSIC_CHARTS",
             title: "排行榜",
             resources: [makeResource(type: "list", id: 801, title: "热歌榜")]
@@ -921,7 +585,7 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
 
         let dailySeed = makeSong(301, title: "スロウリー", artist: "明透")
         let dailySnapshot = NeteaseDailySnapshot(date: today, songs: [dailySeed], id: today)
-        let followedBlock = NeteaseHomeSupplemental.block(
+        let followedBlock = NeteaseHomeSupplementalFixture.block(
             code: "NEOMUSIC_FOLLOWED_RELEASES",
             title: "你关注的艺人新动向",
             resources: [makeResource(type: "album", id: 401, title: "NEW ROMANCER", subtitle: "RIM")]
@@ -1043,71 +707,6 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
         XCTAssertEqual(liveIntegration.heroStationSessions[key]?.continuation, livePlayer.continuation)
     }
 
-    func testPlaybackReportingSendsStartPlayAndDurationLogsToClientLog() async throws {
-        NeteaseCaptureURLProtocol.captured.withLock { $0 = [] }
-        let configuration = NeteaseAccountClient.sessionConfiguration()
-        configuration.protocolClasses = [NeteaseCaptureURLProtocol.self]
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-
-        let transport = NeteaseAccountClient(session: session, deviceID: "FIXEDDEVICE12345678901234567890123456")
-        let client = NeteaseMusicClient(transport: transport)
-        let credential = try NeteaseCredential(musicU: "fixture-session", csrf: "fixture-csrf")
-
-        try await client.reportPlaybackStart(songID: 186016, sourceID: 24381616, credential: credential)
-        try await client.reportPlaybackDuration(songID: 186016, sourceID: 24381616, seconds: 215, wifi: true, credential: credential)
-
-        let requests = NeteaseCaptureURLProtocol.captured.withLock { $0 }
-        XCTAssertEqual(requests.count, 2)
-        guard requests.count == 2 else { return }
-        XCTAssertEqual(requests[0].url?.absoluteString, "https://clientlog.music.163.com/eapi/feedback/weblog")
-        XCTAssertEqual(requests[1].url?.absoluteString, "https://clientlog.music.163.com/eapi/feedback/weblog")
-
-        let firstPayload = try decodeEAPIPayload(requests[0])
-        XCTAssertEqual((firstPayload["header"] as? [String: String])?["os"], "osx")
-        let firstLogsString = try XCTUnwrap(firstPayload["logs"] as? String)
-        let firstLogs = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(firstLogsString.utf8)) as? [[String: Any]])
-        XCTAssertEqual(firstLogs.first?["action"] as? String, "startplay")
-        let firstJSON = try XCTUnwrap(firstLogs.first?["json"] as? [String: Any])
-        XCTAssertEqual(firstJSON["id"] as? String, "186016")
-        XCTAssertEqual(firstJSON["content"] as? String, "id=24381616")
-
-        let secondPayload = try decodeEAPIPayload(requests[1])
-        let secondLogsString = try XCTUnwrap(secondPayload["logs"] as? String)
-        let secondLogs = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(secondLogsString.utf8)) as? [[String: Any]])
-        XCTAssertEqual(secondLogs.first?["action"] as? String, "play")
-        let secondJSON = try XCTUnwrap(secondLogs.first?["json"] as? [String: Any])
-        XCTAssertEqual(secondJSON["end"] as? String, "playend")
-        XCTAssertEqual(secondJSON["id"] as? String, "186016")
-        XCTAssertEqual(secondJSON["sourceId"] as? String, "24381616")
-        XCTAssertEqual(secondJSON["time"] as? String, "215")
-        XCTAssertEqual(secondJSON["wifi"] as? Int, 1)
-        XCTAssertEqual(secondJSON["download"] as? Int, 0)
-        XCTAssertEqual(secondJSON["source"] as? String, "list")
-
-        try await client.reportPlaybackDuration(
-            songID: 186017,
-            sourceID: 9988,
-            sourceType: .album,
-            seconds: 42,
-            endReason: .ui,
-            downloaded: true,
-            wifi: false,
-            credential: credential
-        )
-        let allRequests = NeteaseCaptureURLProtocol.captured.withLock { $0 }
-        XCTAssertEqual(allRequests.count, 3)
-        let thirdPayload = try decodeEAPIPayload(allRequests[2])
-        let thirdLogsString = try XCTUnwrap(thirdPayload["logs"] as? String)
-        let thirdLogs = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(thirdLogsString.utf8)) as? [[String: Any]])
-        let thirdJSON = try XCTUnwrap(thirdLogs.first?["json"] as? [String: Any])
-        XCTAssertEqual(thirdJSON["end"] as? String, "ui")
-        XCTAssertEqual(thirdJSON["source"] as? String, "album")
-        XCTAssertEqual(thirdJSON["sourceId"] as? String, "9988")
-        XCTAssertEqual(thirdJSON["download"] as? Int, 1)
-        XCTAssertEqual(thirdJSON["wifi"] as? Int, 0)
-    }
-
     func testPlaybackReportStorePersistsOfflineQueuePromotesDraftAndPrunesExpired() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1186,123 +785,6 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
         XCTAssertEqual(secondExt["refreshAction"] as? String, "pull")
     }
 
-    func testRecommendPageParserFiltersPodcastsAdsShortcutKeepsDynamicSongTitleAndBuildsPlaceholders() throws {
-        let json = #"""
-        {
-          "code": 200,
-          "data": {
-            "hasMore": false,
-            "cursor": 18,
-            "blocks": [
-              {
-                "positionCode": "PAGE_RECOMMEND_DAILY_RECOMMEND",
-                "dslData": {
-                  "blockResource": {
-                    "title": "每日推荐",
-                    "resources": [
-                      {"resourceType": "dailySongs", "resourceId": "1540959188", "title": "每日推荐", "singleLineTitle": "今日限定好歌推荐", "subTitle": "每日推荐"},
-                      {"resourceType": "similarArtist", "resourceId": "[\"1\",\"2\"]", "title": "wotaku、syudou", "singleLineTitle": "从你喜欢的艺人听起", "subTitle": "相似艺人", "resourceExtInfo": {"artists": [{"id": 1, "name": "wotaku", "imgUrl": "http://p1.music.126.net/a1.jpg"}, {"id": 2, "name": "syudou", "imgUrl": "http://p1.music.126.net/a2.jpg"}]}},
-                      {"resourceType": "fm", "resourceId": "2749390432", "title": "魔女(真)", "singleLineTitle": "多样频道无限畅听", "subTitle": "漫游"},
-                      {"resourceType": "star", "resourceId": "7800125682", "title": "心动模式", "singleLineTitle": "红心歌曲和相似推荐", "subTitle": "心动模式"},
-                      {"resourceType": "playList", "moduleType": "radar", "resourceId": "3136952023", "title": "今天从《暗闇》听起", "singleLineTitle": "反复聆听你爱的歌", "subTitle": "雷达歌单"},
-                      {"resourceType": "similarSong", "moduleType": "song_fm", "resourceId": "[\"10\",\"11\"]", "title": "とめどなき白情、ARCADIA", "singleLineTitle": "从你喜欢的歌听起", "subTitle": "相似歌曲"},
-                      {"resourceType": "ad_card", "moduleType": "home_ad", "resourceId": "888", "title": "活动推广", "subTitle": "推广"},
-                      {"resourceType": "podcast", "resourceId": "999", "title": "每日播客", "subTitle": "每日播客", "moduleType": "daily_podcast"}
-                    ]
-                  }
-                }
-              },
-              {
-                "positionCode": "PAGE_RECOMMEND_BANNER_1",
-                "nativeData": {"banners": [{"typeTitle": "活动", "showAdTag": true}]}
-              },
-              {
-                "positionCode": "PAGE_RECOMMEND_PRIVATE_RCMD_SONG",
-                "dslData": {
-                  "home_common_rcmd_songs_module_in_test_a72pm4gprt": {
-                    "header": {"title": "猜你喜欢的日文好歌"},
-                    "content": {
-                      "items": [
-                        {"items": [
-                          {"resourceType": "song", "resourceId": "2129586762", "title": "零和Zero-Sum", "artistName": "平行四界", "coverUrl": "http://p1.music.126.net/a.jpg?imageView=1&thumbnail=150y150"},
-                          {"resourceType": "song", "resourceId": "2040000970", "title": "かたちなきもの", "artistName": "ヰ世界情緒", "coverUrl": "http://p1.music.126.net/b.jpg"}
-                        ]}
-                      ]
-                    }
-                  }
-                }
-              },
-              {
-                "positionCode": "PAGE_RECOMMEND_SHORTCUT",
-                "dslData": {"data": {"title": "最近常听", "resources": [{"resourceType": "list", "resourceId": "405569177", "title": "肖邦"}]}}
-              },
-              {
-                "positionCode": "PAGE_RECOMMEND_RADAR",
-                "dslData": {
-                  "home_radar_playlist_module_0ptbr73ni1": {
-                    "blockResource": {
-                      "title": "你的雷达歌单",
-                      "resources": [
-                        {"resourceType": "playList", "resourceId": "3136952023", "title": "今天从《暗闇》听起", "resourceExtInfo": {"coverText": ["私人", "雷达"]}}
-                      ]
-                    }
-                  }
-                }
-              },
-              {
-                "positionCode": "PAGE_RECOMMEND_RANK",
-                "dslData": {
-                  "rcmd_rank_module_l0hao53bru": {
-                    "title": "排行榜",
-                    "resources": [
-                      {"resourceType": "toplist", "resourceId": "71385702", "title": "ACG榜", "subTitle": "无中生有"}
-                    ]
-                  }
-                }
-              },
-              {
-                "positionCode": "PAGE_RECOMMEND_ARTIST_TREND",
-                "dslData": {
-                  "home_artist_new_trends_title_8lb5pwsdoe": {"blockTitle": "你关注的艺人新动向"},
-                  "artist_new_trends_list_v2_zywcdj9tlh": {
-                    "items": [
-                      {"resourceType": "album", "resourceId": "413614581", "title": "r e v e l a t 1 0 n s", "subTitle": "STARSET", "tagText": "新专辑"},
-                      {"resourceType": "song", "resourceId": "3465168506", "title": "ジェスチャ", "subTitle": "DECO*27", "tagText": "新单曲"}
-                    ]
-                  }
-                }
-              },
-              {
-                "positionCode": "PAGE_RECOMMEND_PODCAST_RADIO_PROGRAM",
-                "dslData": {"title": "根据你听过的热门节目推荐", "items": []}
-              }
-            ]
-          }
-        }
-        """#
-
-        let parsed = try NeteaseRecommendPageParser.parsePage(from: Data(json.utf8))
-        XCTAssertEqual(parsed.heroCards.map(\.kind), [.dailySongs, .similarArtist, .privateRoaming, .heartMode, .playlist, .similarSong])
-        XCTAssertEqual(parsed.heroCards[1].artists?.map(\.name), ["wotaku", "syudou"])
-        XCTAssertEqual(parsed.heroCards[1].artists?.first?.artworkURL?.absoluteString, "https://p1.music.126.net/a1.jpg")
-        XCTAssertEqual(parsed.blocks.map(\.title), ["猜你喜欢的日文好歌", "你的雷达歌单", "排行榜", "你关注的艺人新动向"])
-        XCTAssertEqual(parsed.blocks.map(\.shelfKind), [.songs, .covers, .covers, .covers])
-        XCTAssertEqual(parsed.blocks[0].resources.first?.song?.artworkURL?.absoluteString, "https://p1.music.126.net/a.jpg")
-        XCTAssertEqual(parsed.blocks[1].resources.first?.title, "私人雷达")
-        XCTAssertEqual(parsed.blocks[2].resources.first?.resourceType, "list")
-        XCTAssertEqual(parsed.blocks[3].resources.map(\.title), ["r e v e l a t 1 0 n s", "ジェスチャ"])
-        XCTAssertEqual(parsed.blocks[3].resources.first?.uiElement?.subTitle?.title, "STARSET")
-
-        let sections = HomeMusicIntegration.feedSections(
-            NeteaseHomeFeed(blocks: parsed.blocks, hasMore: false, cursor: nil, heroCards: parsed.heroCards),
-            ownerID: "7",
-            artwork: { _ in .playlist }
-        )
-        XCTAssertEqual(sections.map(\.title), ["猜你喜欢的日文好歌", "你的雷达歌单", "排行榜", "你关注的艺人新动向"])
-        XCTAssertEqual(sections[0].kind, .songs)
-        XCTAssertEqual(sections[3].items.count, 2)
-    }
-
     func testSimilarArtistCardPalettePreservesHueCapsBrightYellowAndHandlesNeutral() throws {
         func makeSolidImage(r: CGFloat, g: CGFloat, b: CGFloat) throws -> CGImage {
             let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
@@ -1326,34 +808,6 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
 
         let neutralGray = SimilarArtistCardPalette.extract(from: try makeSolidImage(r: 0.22, g: 0.22, b: 0.23))
         XCTAssertEqual(neutralGray, SimilarArtistCardPalette.neutralGraphite)
-    }
-
-    func testSimilarRoamingFMSendsOfficialSimilarArtistRadioPayload() async throws {
-        NeteaseCaptureURLProtocol.captured.withLock { $0 = [] }
-        let configuration = NeteaseAccountClient.sessionConfiguration()
-        configuration.protocolClasses = [NeteaseCaptureURLProtocol.self]
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-
-        let transport = NeteaseAccountClient(session: session, deviceID: "FIXEDDEVICE12345678901234567890123456")
-        let client = NeteaseMusicClient(transport: transport)
-        let credential = try NeteaseCredential(musicU: "fixture-session")
-
-        let songs = try await client.similarRoamingFM(
-            sourceType: .artist,
-            sourceIDs: [34758827, 47734911, 31265126],
-            credential: credential,
-            limit: 9
-        )
-        XCTAssertEqual(songs.map(\.id), [3360515719])
-
-        let captured = NeteaseCaptureURLProtocol.captured.withLock { $0 }
-        let request = try XCTUnwrap(captured.first(where: { $0.url?.path == "/eapi/v1/radio/get" }))
-        let payload = try decodeEAPIPayload(request)
-        XCTAssertEqual(payload["mode"] as? String, "SIMILAR")
-        XCTAssertEqual(payload["sourceType"] as? String, "artist")
-        XCTAssertEqual(payload["sourceIds"] as? String, "[34758827,47734911,31265126]")
-        XCTAssertEqual(payload["limit"] as? Int, 9)
     }
 
     func testRadarWaveRingsExpandOutwardAndFadeBeforeCardEdge() {
@@ -1586,154 +1040,6 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
         XCTAssertLessThan(withPrefix.count, withoutPrefix.count)
     }
 
-    func testRecommendPageParsesMonthYearMemoryPlaylists() throws {
-        let json: [String: Any] = [
-            "code": 200,
-            "data": [
-                "blocks": [
-                    [
-                        "positionCode": "PAGE_RECOMMEND_MONTH_YEAR_PLAYLIST",
-                        "dslData": [
-                            "blockResource": [
-                                "title": "回忆歌单",
-                                "resources": [
-                                    [
-                                        "resourceType": "playList",
-                                        "resourceId": "8001",
-                                        "title": "你的足迹",
-                                        "subTitle": "nerdneko、ヰ世界情緒、V.A.",
-                                        "coverImg": "https://p1.music.126.net/memory-aug.jpg",
-                                        "extInfo": [
-                                            "year": 2026,
-                                            "month": 8
-                                        ]
-                                    ],
-                                    [
-                                        "resourceType": "playList",
-                                        "resourceId": "8002",
-                                        "title": "你的足迹",
-                                        "subTitle": "ヰ世界情緒、ユリイ・カノン、Wonder-K",
-                                        "coverImg": "https://p1.music.126.net/memory-2024.jpg",
-                                        "extInfo": [
-                                            "yearText": "2024",
-                                            "specialText": "2024年度报告歌单"
-                                        ]
-                                    ]
-                                ]
-                            ]
-                        ]
-                    ]
-                ],
-                "hasMore": false,
-                "cursor": "1"
-            ]
-        ]
-        let data = try JSONSerialization.data(withJSONObject: json)
-        let parsed = try NeteaseRecommendPageParser.parsePage(from: data)
-        let block = try XCTUnwrap(parsed.blocks.first(where: { $0.blockCode == NeteaseMemoryPlaylist.blockCode }))
-        XCTAssertEqual(block.title, "回忆歌单")
-        XCTAssertEqual(block.resources.count, 2)
-        XCTAssertEqual(block.resources[0].title, "八月歌单")
-        XCTAssertEqual(block.resources[0].memoryMeta?.year, 2026)
-        XCTAssertEqual(block.resources[0].memoryMeta?.month, 8)
-        XCTAssertEqual(block.resources[0].memoryMeta?.artistsText, "nerdneko、ヰ世界情緒、V.A.")
-        XCTAssertEqual(block.resources[1].title, "2024年度报告歌单")
-        XCTAssertEqual(block.resources[1].memoryMeta?.year, 2024)
-        XCTAssertEqual(block.resources[1].memoryMeta?.isAnnual, true)
-    }
-
-    func testNonRadarSectionRetainsRadarPlaylistsEvenWhenPresentInRadarSection() throws {
-        let json: [String: Any] = [
-            "code": 200,
-            "data": [
-                "blocks": [
-                    [
-                        "positionCode": "PAGE_RECOMMEND_RADAR",
-                        "dslData": [
-                            "home_radar": [
-                                "title": "你的雷达歌单",
-                                "resources": [
-                                    [
-                                        "resourceType": "playList",
-                                        "resourceId": "9002",
-                                        "title": "今天从《暗闇》听起",
-                                        "resourceExtInfo": ["coverText": ["私人", "雷达"]]
-                                    ]
-                                ]
-                            ]
-                        ]
-                    ],
-                    [
-                        "positionCode": "PAGE_RECOMMEND_REAL_TIME_INTEREST_RCMD",
-                        "dslData": [
-                            "home_interest_rcmd": [
-                                "title": "试试这些？你可能感兴趣的",
-                                "content": [
-                                    "items": [
-                                        [
-                                            "items": [
-                                                [
-                                                    "resourceType": "playList",
-                                                    "resourceId": "9001",
-                                                    "title": "怀旧精选"
-                                                ],
-                                                [
-                                                    "resourceType": "playList",
-                                                    "resourceId": "9002",
-                                                    "title": "今天从《暗闇》听起",
-                                                    "moduleType": "radar"
-                                                ],
-                                                [
-                                                    "resourceType": "playList",
-                                                    "resourceId": "9003",
-                                                    "title": "反复聆听",
-                                                    "resourceExtInfo": ["coverText": ["怀旧", "雷达"]]
-                                                ],
-                                                [
-                                                    "resourceType": "playList",
-                                                    "resourceId": "9004",
-                                                    "title": "今天从《夜航星》听起"
-                                                ],
-                                                [
-                                                    "resourceType": "playList",
-                                                    "resourceId": "9005",
-                                                    "title": "80年代怀旧老歌精选"
-                                                ]
-                                            ]
-                                        ]
-                                    ]
-                                ]
-                            ]
-                        ]
-                    ]
-                ],
-                "hasMore": false,
-                "cursor": "1"
-            ]
-        ]
-
-        let data = try JSONSerialization.data(withJSONObject: json)
-        let parsed = try NeteaseRecommendPageParser.parsePage(from: data)
-        let block = try XCTUnwrap(parsed.blocks.first(where: { $0.blockCode == "PAGE_RECOMMEND_REAL_TIME_INTEREST_RCMD" }))
-        XCTAssertEqual(block.resources.compactMap(\.numericID), [9001, 9002, 9003, 9004, 9005])
-
-        let sections = HomeMusicIntegration.feedSections(
-            NeteaseHomeFeed(blocks: parsed.blocks, hasMore: false, cursor: nil),
-            playlistCreator: { id in id == 9004 ? "云音乐私人雷达" : nil },
-            artwork: { _ in .playlist }
-        )
-        let radarSection = try XCTUnwrap(sections.first(where: { $0.title == "你的雷达歌单" }))
-        XCTAssertEqual(radarSection.items.map(\.title), ["私人雷达"])
-        let interestSection = try XCTUnwrap(sections.first(where: { $0.title == "试试这些？你可能感兴趣的" }))
-        XCTAssertEqual(
-            interestSection.items.map(\.title),
-            ["怀旧精选", "今天从《暗闇》听起", "反复聆听", "今天从《夜航星》听起", "80年代怀旧老歌精选"]
-        )
-        XCTAssertTrue(radarSection.items.allSatisfy { RadarPlaylistArtworkStore.isRadarArtwork($0.artwork) })
-        XCTAssertTrue(interestSection.items.allSatisfy { !RadarPlaylistArtworkStore.isRadarArtwork($0.artwork) })
-    }
-
-    @MainActor
     func testNonRadarPlaylistKeepsOriginalArtworkInsteadOfSwitchingToRadarStyle() throws {
         // 1. 雷达栏目内仍完整支持核心雷达、衍生主题与兜底样式
         XCTAssertEqual(RadarPlaylistTheme.match(title: "私人雷达", creator: "云音乐私人雷达", category: .radarPlaylists), .privateRadar)
@@ -1901,87 +1207,6 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
         XCTAssertTrue(RadarPlaylistArtworkStore.isRadarArtwork(radarItem.artwork))
     }
 
-    func testMusicFMListParsesCoverCardsEnrichesMissingArtworkAndResolvesRoamingStation() throws {
-        let json: [String: Any] = [
-            "code": 200,
-            "data": [
-                "blocks": [
-                    [
-                        "positionCode": "PAGE_RECOMMEND_MUSIC_FM_LIST",
-                        "dslData": [
-                            "blockResource": [
-                                "title": "从你喜欢的歌曲开始漫游",
-                                "resources": [
-                                    [
-                                        "resourceType": "similarSong",
-                                        "resourceId": "[\"101\",\"102\",\"103\"]",
-                                        "title": "唤晚风",
-                                        "subTitle": "唤晚风、花开距离、千金胧梦",
-                                        "coverImg": "http://p1.music.126.net/huanwanfeng.jpg?param=300y300"
-                                    ],
-                                    [
-                                        "resourceType": "song",
-                                        "resourceId": "201",
-                                        "title": "情绪未响应",
-                                        "subTitle": "情绪未响应、丑橘、想和你"
-                                    ],
-                                    [
-                                        "resourceType": "fm",
-                                        "resourceId": "fm_custom",
-                                        "title": "永久に",
-                                        "subTitle": "永久に、星空",
-                                        "action": "orpheus://radio?mode=SIMILAR&sourceIds=%5B301%2C302%5D"
-                                    ]
-                                ]
-                            ]
-                        ]
-                    ]
-                ],
-                "hasMore": false,
-                "cursor": "1"
-            ]
-        ]
-
-        let data = try JSONSerialization.data(withJSONObject: json)
-        let parsed = try NeteaseRecommendPageParser.parsePage(from: data)
-        XCTAssertEqual(parsed.blocks.count, 1)
-        let rawBlock = parsed.blocks[0]
-        XCTAssertEqual(rawBlock.title, "从你喜欢的歌曲开始漫游")
-        XCTAssertEqual(rawBlock.shelfKind, .covers)
-        XCTAssertEqual(rawBlock.resources.count, 3)
-        XCTAssertEqual(rawBlock.resources[0].resolvedSeedSongIDs, [101, 102, 103])
-        XCTAssertEqual(rawBlock.resources[0].artworkURL?.absoluteString, "https://p1.music.126.net/huanwanfeng.jpg")
-        XCTAssertEqual(rawBlock.resources[1].resolvedSeedSongIDs, [201])
-        XCTAssertNil(rawBlock.resources[1].artworkURL)
-        XCTAssertEqual(rawBlock.resources[2].resolvedSeedSongIDs, [301, 302])
-
-        let enrichedSong = NeteaseMusicSong(
-            id: 201,
-            title: "情绪未响应",
-            artist: "示例歌手",
-            album: "示例专辑",
-            artworkURL: URL(string: "https://p1.music.126.net/qingxu.jpg"),
-            duration: 210
-        )
-        let enrichedBlocks = NeteaseRecommendPageParser.enrichSongs(in: parsed.blocks, lookup: [201: enrichedSong])
-        XCTAssertEqual(enrichedBlocks[0].resources[1].artworkURL?.absoluteString, "https://p1.music.126.net/qingxu.jpg")
-        XCTAssertEqual(enrichedBlocks[0].resources[1].song?.id, 201)
-
-        let feed = NeteaseHomeFeed(blocks: enrichedBlocks, hasMore: false, cursor: nil)
-        let sections = HomeMusicIntegration.feedSections(feed, ownerID: "7", artwork: { _ in .playlist })
-        XCTAssertEqual(sections.count, 1)
-        XCTAssertEqual(sections[0].title, "从你喜欢的歌曲开始漫游")
-        XCTAssertEqual(sections[0].kind, .covers)
-        XCTAssertEqual(sections[0].items.map(\.title), ["唤晚风", "情绪未响应", "永久に"])
-        XCTAssertEqual(sections[0].items.map(\.subtitle), ["唤晚风、花开距离、千金胧梦", "情绪未响应、丑橘、想和你", "永久に、星空"])
-        XCTAssertEqual(sections[0].items.map(\.action), [.playSong, .playSong, .playSong])
-
-        let station = try XCTUnwrap(HomeMusicIntegration.feedRoamingStation(feed, section: sections[0].id, item: sections[0].items[0].id))
-        XCTAssertEqual(station.kind, .similarSong)
-        XCTAssertEqual(station.seedIDs, [101, 102, 103])
-        XCTAssertEqual(station.title, "从「唤晚风」漫游")
-    }
-
     func testPlaylistDetailToleratesCloudDiskMissingFieldsAndMalformedEntries() async throws {
         let playlistResponse = """
         {
@@ -2061,22 +1286,20 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
         XCTAssertEqual(detail.songs[2].artists?.map(\.id), [1])
     }
 
-    func testUnmatchedCloudSongWithArtistTextDropsZeroCatalogReferencesAndExcludesPlaceholderFromSummaries() throws {
-        let json = """
-        {
-            "id": 99001,
-            "name": "私有录音",
-            "ar": [{ "id": 0, "name": "独立乐队" }],
-            "al": { "id": 0, "name": "Demo合集", "picUrl": null },
-            "dt": 180000
-        }
-        """
-        let decoded = try JSONDecoder().decode(NeteaseSongPayload.Music.self, from: Data(json.utf8)).model
-        XCTAssertEqual(decoded.artist, "独立乐队")
-        XCTAssertEqual(decoded.album, "Demo合集")
-        XCTAssertNil(decoded.albumID)
-        XCTAssertNil(decoded.artists)
-
+    func testUnmatchedCloudSongExcludesPlaceholderFromSummaries() throws {
+        let decoded = NeteaseMusicSong(
+            id: 99001,
+            title: "私有录音",
+            artist: "独立乐队",
+            album: "Demo合集",
+            artworkURL: nil,
+            duration: 180,
+            unavailable: false,
+            artists: nil,
+            albumID: nil,
+            trackNumber: nil,
+            discNumber: nil
+        )
         let untagged = NeteaseMusicSong(id: 99002, title: "未命名", artist: "——", album: "——", artworkURL: nil, duration: 0)
         XCTAssertEqual(NeteaseHomeStore.uniqueArtistNames(from: [untagged, decoded]), ["独立乐队"])
     }
@@ -2100,7 +1323,7 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
                 credential: try NeteaseCredential(musicU: "token", csrf: "csrf")
             )
             await store.activate(saved, refresh: false)
-            await store.playbackReportChain?.value
+            await store.waitForPlaybackReports()
 
             let now = Date()
             store.playbackReports.append(NeteasePendingPlaybackReport(
@@ -2114,7 +1337,7 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
             XCTAssertEqual(store.playbackReports.loadForFlush(ownerID: 1, now: now).map(\.songID), [88001, 103])
 
             store.flushPendingPlaybackReports(now: now)
-            await store.playbackReportChain?.value
+            await store.waitForPlaybackReports()
 
             XCTAssertTrue(store.playbackReports.loadForFlush(ownerID: 1, now: now).isEmpty)
             let paths = NeteaseReplySequenceProtocol.state.withLock(\.paths)
@@ -2140,7 +1363,7 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
                 credential: try NeteaseCredential(musicU: "token", csrf: "csrf")
             )
             await store.activate(saved, refresh: false)
-            await store.playbackReportChain?.value
+            await store.waitForPlaybackReports()
 
             let now = Date()
             store.playbackReports.append(NeteasePendingPlaybackReport(
@@ -2153,7 +1376,7 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
             ), now: now)
 
             store.flushPendingPlaybackReports(now: now)
-            await store.playbackReportChain?.value
+            await store.waitForPlaybackReports()
 
             XCTAssertEqual(store.playbackReports.loadForFlush(ownerID: 1, now: now).map(\.songID), [88001, 103])
             let paths = NeteaseFavoriteRouteProtocol.state.withLock(\.paths)
@@ -2443,11 +1666,10 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
 
             XCTAssertEqual(store.playlists.first(where: { $0.id == 901 })?.title, "新歌单")
             XCTAssertEqual(store.playlistTracks[901], [101, 102])
-            XCTAssertEqual(store.details[901]?.songs.map(\.id), [101, 102])
-            XCTAssertEqual(store.details[901]?.loadedTrackCount, 2)
             let cached = try await store.pages.load(NeteasePlaylistDetail.self, scope: "1", key: "playlist:901")
             XCTAssertEqual(cached?.playlist.title, "新歌单")
             XCTAssertEqual(cached?.songs.map(\.id), [101, 102])
+            XCTAssertEqual(cached?.loadedTrackCount, 2)
         }.value
     }
 
@@ -2534,10 +1756,11 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
             await store.waitForCacheWrites()
 
             XCTAssertEqual(store.playlistTracks[902], [103, 101, 102])
-            XCTAssertEqual(store.details[902]?.orderedTrackIDs, [103, 101, 102])
-            XCTAssertEqual(store.details[902]?.songs.map(\.id), [103, 101, 102])
-            XCTAssertEqual(store.details[902]?.loadedTrackCount, 3)
-            XCTAssertTrue(store.details[902]?.isComplete == true)
+            let cachedDetail = try await store.pages.load(NeteasePlaylistDetail.self, scope: "1", key: "playlist:902")
+            XCTAssertEqual(cachedDetail?.orderedTrackIDs, [103, 101, 102])
+            XCTAssertEqual(cachedDetail?.songs.map(\.id), [103, 101, 102])
+            XCTAssertEqual(cachedDetail?.loadedTrackCount, 3)
+            XCTAssertTrue(cachedDetail?.isComplete == true)
 
             // Companion verification: if /api/v3/song/detail omits "songs" (empty {"code":200}),
             // the unresolved prepended ID must NOT be marked loaded or make isComplete == true.
@@ -2562,44 +1785,12 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
             try await emptyStore.changeAccountPlaylist(902, change: .tracks(.prepend([104])))
             await emptyStore.waitForCacheWrites()
 
-            XCTAssertEqual(emptyStore.details[902]?.orderedTrackIDs, [104, 101, 102])
-            XCTAssertEqual(emptyStore.details[902]?.songs.map(\.id), [101, 102])
-            XCTAssertEqual(emptyStore.details[902]?.loadedTrackCount, 2)
-            XCTAssertEqual(emptyStore.details[902]?.isComplete, false)
+            let emptyCachedDetail = try await emptyStore.pages.load(NeteasePlaylistDetail.self, scope: "1", key: "playlist:902")
+            XCTAssertEqual(emptyCachedDetail?.orderedTrackIDs, [104, 101, 102])
+            XCTAssertEqual(emptyCachedDetail?.songs.map(\.id), [101, 102])
+            XCTAssertEqual(emptyCachedDetail?.loadedTrackCount, 2)
+            XCTAssertEqual(emptyCachedDetail?.isComplete, false)
         }.value
-    }
-
-    func testHomeRecommendFeedKeepsPageOneOnTransientPageTwoErrorAndThrowsOnAuthRequired() async throws {
-        let pageOne = #"{"code":200,"data":{"blocks":[{"positionCode":"PAGE_RECOMMEND_DAILY_RECOMMEND","dslData":{"blockResource":{"title":"每日推荐","resources":[{"resourceType":"dailySongs","resourceId":"1","title":"每日推荐","subTitle":"每日推荐"}]}}},{"positionCode":"PAGE_RECOMMEND_SPECIAL_CLOUD_VILLAGE_PLAYLIST","dslData":{"blockResource":{"title":"推荐歌单","resources":[{"resourceType":"playList","resourceId":"101","title":"精选歌单"}]}}}],"hasMore":true,"cursor":"page2"}}"#
-        let credential = try NeteaseCredential(musicU: "fixture-token")
-
-        let transientSession = NeteaseReplySequenceProtocol.session([
-            pageOne,
-            #"{"code":500}"#
-        ])
-        defer { transientSession.invalidateAndCancel() }
-        let transientClient = NeteaseMusicClient(
-            transport: NeteaseAccountClient(session: transientSession, deviceID: "FIXEDDEVICE12345678901234567890123456")
-        )
-        let feed = try await transientClient.homeRecommendFeed(credential: credential)
-        XCTAssertEqual(feed.heroCards?.count, 1)
-        XCTAssertEqual(feed.blocks.map(\.title), ["推荐歌单"])
-        XCTAssertEqual(NeteaseReplySequenceProtocol.state.withLock(\.paths).count, 2)
-
-        let authSession = NeteaseReplySequenceProtocol.session([
-            pageOne,
-            #"{"code":301}"#
-        ])
-        defer { authSession.invalidateAndCancel() }
-        let authClient = NeteaseMusicClient(
-            transport: NeteaseAccountClient(session: authSession, deviceID: "FIXEDDEVICE12345678901234567890123456")
-        )
-        do {
-            _ = try await authClient.homeRecommendFeed(credential: credential)
-            XCTFail("Expected authenticationRequired when page 2 returns 301")
-        } catch let error as NeteaseAccountError {
-            XCTAssertEqual(error, .authenticationRequired)
-        }
     }
 
     func testHeartModeCanRequestRecommendationsFromHeroPlaylistBeforeLikedPlaylistLoads() async throws {
@@ -2627,97 +1818,6 @@ final class NeteaseHomeDynamicFeedTests: XCTestCase {
         store.feed = NeteaseHomeFeed(blocks: [], hasMore: false, cursor: nil, heroCards: [heartCard])
         XCTAssertEqual(store.heroHeartPlaylistID, 987654)
         XCTAssertTrue(store.canRequestHeartRecommendations)
-    }
-
-    func testAnnualMemoryPlaylistIgnoresEnglishMonthWordsInSubtitleDescriptionAndAction() throws {
-        let json: [String: Any] = [
-            "code": 200,
-            "data": [
-                "blocks": [
-                    [
-                        "positionCode": NeteaseMemoryPlaylist.blockCode,
-                        "dslData": [
-                            "blockResource": [
-                                "title": "回忆歌单",
-                                "resources": [
-                                    [
-                                        "resourceType": "playList",
-                                        "resourceId": "555001",
-                                        "title": "2024年度报告歌单",
-                                        "subTitle": "April、August、Jun",
-                                        "action": "orpheus://playlist/555001?tag=oct"
-                                    ]
-                                ]
-                            ]
-                        ]
-                    ]
-                ],
-                "hasMore": false,
-                "cursor": "1"
-            ]
-        ]
-        let data = try JSONSerialization.data(withJSONObject: json)
-        let parsed = try NeteaseRecommendPageParser.parsePage(from: data)
-        let resource = try XCTUnwrap(parsed.blocks.first?.resources.first)
-        let meta = try XCTUnwrap(resource.memoryMeta)
-        XCTAssertTrue(meta.isAnnual)
-        XCTAssertEqual(meta.year, 2024)
-        XCTAssertNil(meta.month)
-
-        let descriptor = try XCTUnwrap(
-            NeteaseMemoryPlaylist.parseDescriptor(
-                rawTitle: "2024年度报告歌单",
-                creator: NeteaseMemoryPlaylist.creatorName,
-                blockCode: NeteaseMemoryPlaylist.blockCode,
-                meta: meta,
-                description: "记录你在 April、August、Jun 与 oct 的年度听歌回忆"
-            )
-        )
-        XCTAssertEqual(descriptor.period, .annual(year: 2024))
-        XCTAssertEqual(descriptor.title, "2024年度报告歌单")
-    }
-
-    func testParseMusicFMListBlockPrioritizesActionAndExtInfoSongIDsOverPlaylistResourceID() throws {
-        let json: [String: Any] = [
-            "code": 200,
-            "data": [
-                "blocks": [
-                    [
-                        "positionCode": "PAGE_RECOMMEND_MUSIC_FM_LIST",
-                        "dslData": [
-                            "blockResource": [
-                                "title": "从你喜欢的歌曲开始漫游",
-                                "resources": [
-                                    [
-                                        "resourceType": "playList",
-                                        "resourceId": "999999",
-                                        "title": "漫游卡片A",
-                                        "action": "orpheus://radio?mode=SIMILAR&sourceIds=%5B111%2C222%5D"
-                                    ],
-                                    [
-                                        "resourceType": "playList",
-                                        "resourceId": "888888",
-                                        "title": "漫游卡片B",
-                                        "action": "orpheus://fm/similar",
-                                        "extInfo": [
-                                            "songIds": [333, 444]
-                                        ]
-                                    ]
-                                ]
-                            ]
-                        ]
-                    ]
-                ],
-                "hasMore": false,
-                "cursor": "1"
-            ]
-        ]
-        let data = try JSONSerialization.data(withJSONObject: json)
-        let parsed = try NeteaseRecommendPageParser.parsePage(from: data)
-        let resources = try XCTUnwrap(parsed.blocks.first?.resources)
-        XCTAssertEqual(resources.count, 2)
-        XCTAssertEqual(resources[0].resolvedSeedSongIDs, [111, 222])
-        XCTAssertEqual(resources[1].resolvedSeedSongIDs, [333, 444])
     }
 
     func testFeedPlaybackNormalizesBrandTextInQueueTitle() throws {
@@ -3489,4 +2589,17 @@ private final class NeteaseCapturedHandlerProtocol: URLProtocol, @unchecked Send
     }
 
     override func stopLoading() {}
+}
+
+
+private enum NeteaseHomeSupplementalFixture {
+    static func block(code: String, title: String, resources: [NeteaseHomeFeed.Resource]) -> NeteaseHomeFeed.Block {
+        NeteaseHomeFeed.Block(
+            blockCode: code,
+            uiElement: .init(mainTitle: .init(title: title), subTitle: nil, image: nil),
+            creatives: resources.enumerated().map { index, resource in
+                .init(creativeId: "\(code):\(index)", creativeType: resource.resourceType, uiElement: nil, resources: [resource])
+            }
+        )
+    }
 }

@@ -55,6 +55,7 @@ class OnlineAudioCacheStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun loadPreferences() {
         val limitMb = preferences.getInt(
             FeaturePreferenceKeys.ONLINE_CACHE_LIMIT_MB,
@@ -70,6 +71,7 @@ class OnlineAudioCacheStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun setLimit(limit: OnlineAudioCacheLimit) {
         if (currentState.limit == limit) return
         preferences.putInt(FeaturePreferenceKeys.ONLINE_CACHE_LIMIT_MB, limit.limitMb)
@@ -94,12 +96,14 @@ class OnlineAudioCacheStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun setAllowsCellular(allowsCellular: Boolean) {
         if (currentState.allowsCellular == allowsCellular) return
         preferences.putBoolean(FeaturePreferenceKeys.ONLINE_CACHE_CELLULAR, allowsCellular)
         updateState { copy(allowsCellular = allowsCellular) }
     }
 
+    @Throws(Exception::class)
     suspend fun open(ownerId: Long) {
         updateState { copy(currentOwnerId = ownerId) }
         val openedAtMs = clock.nowEpochMillis()
@@ -115,10 +119,12 @@ class OnlineAudioCacheStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun revoke() {
         updateState { copy(currentOwnerId = null) }
     }
 
+    @Throws(Exception::class)
     suspend fun remove(ownerId: Long) {
         if (currentState.currentOwnerId == ownerId) {
             updateState { copy(currentOwnerId = null) }
@@ -139,6 +145,7 @@ class OnlineAudioCacheStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun cachedFilePath(ownerId: Long, trackId: Long, stream: PlaybackStream): String? {
         if (!currentState.limit.isEnabled) return null
         val ext = fileExtension(stream) ?: return null
@@ -200,6 +207,7 @@ class OnlineAudioCacheStore(
         )
     }
 
+    @Throws(Exception::class)
     suspend fun needsDisableConfirmation(): Boolean {
         if (!currentState.limit.isEnabled) return false
         val owner = currentState.currentOwnerId
@@ -207,6 +215,7 @@ class OnlineAudioCacheStore(
         return owner != currentState.currentOwnerId || currentState.cachedBytes > 0L
     }
 
+    @Throws(Exception::class)
     suspend fun refreshUsage() {
         storageMutex.withLock {
             val owner = currentState.currentOwnerId
@@ -219,6 +228,7 @@ class OnlineAudioCacheStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun clearCache() {
         clearCurrentTarget(forceZeroUsage = false)
     }

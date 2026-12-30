@@ -30,7 +30,7 @@ final class NeteaseCredentialStoreTests: XCTestCase, @unchecked Sendable {
         let state = keychain.state.withLock { $0 }
         XCTAssertEqual(state.addCount, 1)
         XCTAssertEqual(state.updateCount, 2)
-        XCTAssertEqual(state.services, ["com.elsterlee.NeoMusic.netease.account"])
+        XCTAssertEqual(state.services, ["com.elsterlee.NeoMusic.kmp.netease.account"])
         XCTAssertEqual(state.accounts, ["session.v1"])
         XCTAssertTrue(state.deviceOnly)
         XCTAssertFalse(state.synchronizable)

@@ -1,9 +1,25 @@
 import Foundation
+@preconcurrency import NeoMusicCore
 import Observation
 
+/// Lightweight session revision facade keeping `SearchMusicIntegration` aligned with KMP `SearchState.sessionRevision`.
+@MainActor
+final class SearchSessionScope {
+    var revision = UUID()
+
+    func isCurrent(_ revision: UUID) -> Bool {
+        self.revision == revision && !Task.isCancelled
+    }
+}
+
+/// Thin `@MainActor @Observable` adapter backed by KMP `NeoMusicCore.NeteaseSearchStore`.
 @MainActor @Observable
 final class NeteaseSearchStore {
-    struct Request: Hashable, Sendable { let query: String; let kind: NeteaseSearchKind }
+    struct Request: Hashable, Sendable {
+        let query: String
+        let kind: NeteaseSearchKind
+    }
+
     private(set) var request: Request?
     private(set) var page: NeteaseSearchPage?
     private(set) var suggestions = NeteaseSearchSuggestions(keywords: [], resources: [])
@@ -23,325 +39,228 @@ final class NeteaseSearchStore {
     private(set) var categoryError: String?
     private(set) var categoryMoreError: String?
     private(set) var sessionID = UUID()
-    var sessionOwnerID: String? { owner == "guest" ? nil : owner }
-    var isChangingSession: Bool { sessionTask != nil }
+    private(set) var sessionOwnerID: String?
+    private(set) var isChangingSession = false
+
     @ObservationIgnored var onArtworkChange: ((Set<URL>) -> Void)?
-    @ObservationIgnored private let artworkLoader: ScopedArtworkLoader
-    @ObservationIgnored private let client: NeteaseSearchClient
+    @ObservationIgnored let sessionScope = SearchSessionScope()
+    @ObservationIgnored let kmpRuntime: NeoMusicAppleRuntime
+    @ObservationIgnored let kmpStore: NeoMusicCore.NeteaseSearchStore
+    @ObservationIgnored private let ownsRuntime: Bool
+    @ObservationIgnored private let ownedRootDirectory: URL?
+    @ObservationIgnored let artworkCache: NeteaseArtworkCache
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private var owner = "guest"
-    @ObservationIgnored private var credential: NeteaseCredential?
-    @ObservationIgnored let sessionScope = NeteaseSessionScope()
-    private var generation: UUID { sessionScope.revision }
-    private var sessionTask: Task<Void, Never>?
-    @ObservationIgnored private var searchID = UUID()
-    @ObservationIgnored private var suggestionID = UUID()
-    @ObservationIgnored private var searchTask: Task<Void, Never>?
-    @ObservationIgnored private var suggestionTask: Task<Void, Never>?
-    @ObservationIgnored private var categoriesTask: Task<Void, Never>?
-    @ObservationIgnored private var categoryTask: Task<Void, Never>?
-    @ObservationIgnored private var categoryID = UUID()
-    @ObservationIgnored private var categoryCache: [String: NeteaseSearchPage] = [:]
-    @ObservationIgnored private var cache: [Request: NeteaseSearchPage] = [:]
-    init(client: NeteaseSearchClient = .init(), defaults: UserDefaults = .standard,
-         artworkCache: NeteaseArtworkCache = .shared) {
-        self.client = client; self.defaults = defaults
-        artworkLoader = ScopedArtworkLoader(cache: artworkCache, session: sessionScope)
-        history = defaults.stringArray(forKey: AppDefaultsKey.onlineSearchHistory(owner: "guest")) ?? []
-        artworkLoader.scope = { [weak self] in
-            guard let self, sessionTask == nil else { return nil }
-            return owner == "guest" ? "public" : owner
+    @ObservationIgnored private var stateTask: Task<Void, Never>?
+    @ObservationIgnored private var effectTask: Task<Void, Never>?
+
+    private var artworkScope: String { sessionOwnerID ?? "public" }
+
+    internal init(
+        kmpRuntime: NeoMusicAppleRuntime,
+        artworkCache: NeteaseArtworkCache,
+        defaults: UserDefaults = .standard
+    ) {
+        self.kmpRuntime = kmpRuntime
+        self.kmpStore = kmpRuntime.searchStore
+        self.ownsRuntime = false
+        self.ownedRootDirectory = nil
+        self.artworkCache = artworkCache
+        self.defaults = defaults
+        applyState(kmpStore.state.value)
+        startObserving()
+    }
+
+    init(
+        client: NeteaseSearchClient = .init(),
+        defaults: UserDefaults = .standard,
+        artworkCache: NeteaseArtworkCache = .shared
+    ) {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("neomusic-search-store-\(UUID().uuidString)", isDirectory: true)
+        let runtime = NeteaseMusicClient.makeIsolatedKmpRuntime(
+            rootDirectory: rootDir,
+            transport: client.transport,
+            artworkCache: artworkCache.makeKmpArtworkCachePort(),
+            defaults: defaults
+        )
+        self.kmpRuntime = runtime
+        self.kmpStore = runtime.searchStore
+        self.ownsRuntime = true
+        self.ownedRootDirectory = rootDir
+        self.artworkCache = artworkCache
+        self.defaults = defaults
+        applyState(kmpStore.state.value)
+        startObserving()
+    }
+
+    isolated deinit {
+        stateTask?.cancel()
+        effectTask?.cancel()
+        if ownsRuntime {
+            kmpRuntime.close()
+            if let ownedRootDirectory {
+                try? FileManager.default.removeItem(at: ownedRootDirectory)
+            }
         }
-        artworkLoader.isReady = { [weak self] in self?.sessionTask == nil }
-        artworkLoader.onChange = { [weak self] in self?.onArtworkChange?($0) }
     }
+
+    private func startObserving() {
+        let storeBox = SendableBox(kmpStore)
+        stateTask = Task { @MainActor [weak self] in
+            for await next in storeBox.value.state {
+                guard !Task.isCancelled, let self else { break }
+                self.applyState(next)
+            }
+        }
+        effectTask = Task { @MainActor [weak self] in
+            for await effect in storeBox.value.effects {
+                guard !Task.isCancelled, let self else { break }
+                self.handleEffect(effect)
+            }
+        }
+    }
+
+    private func applyState(_ state: SearchState) {
+        request = state.request.map { Request(query: $0.query, kind: NeteaseSearchKind(kmp: $0.kind)) }
+        page = state.page.map(NeteaseSearchPage.init(kmp:))
+        suggestions = NeteaseSearchSuggestions(kmp: state.suggestions)
+        isLoading = state.isLoading
+        isLoadingMore = state.isLoadingMore
+        error = state.error
+        moreError = state.moreError
+        suggestionError = state.suggestionError
+        history = state.history
+        categories = state.categories.map(NeteaseSearchCategory.init(kmp:))
+        isLoadingCategories = state.isLoadingCategories
+        categoriesError = state.categoriesError
+        category = state.category
+        categoryPage = state.categoryPage.map(NeteaseSearchPage.init(kmp:))
+        isLoadingCategory = state.isLoadingCategory
+        isLoadingMoreCategory = state.isLoadingMoreCategory
+        categoryError = state.categoryError
+        categoryMoreError = state.categoryMoreError
+        let nextRevision = KMPBridge.uuid(fromRevision: state.sessionRevision)
+        sessionID = nextRevision
+        sessionScope.revision = nextRevision
+        sessionOwnerID = state.sessionOwnerId
+        isChangingSession = state.isChangingSession
+    }
+
+    private func handleEffect(_ effect: any SearchEffect) {
+        switch onEnum(of: effect) {
+        case .artworkChanged(let changed):
+            let urls = Set(changed.urls.compactMap(KMPBridge.url(from:)))
+            if !urls.isEmpty { onArtworkChange?(urls) }
+        }
+    }
+
     func activate(_ session: NeteaseSavedSession?) async {
-        await setSession(owner: session?.profile.userID, credential: session?.credential)
+        guard !Task.isCancelled else { return }
+        if let owner = session?.profile.userID {
+            await artworkCache.restore(scope: String(owner))
+        }
+        try? await kmpStore.activate(session: session?.toKmp(), refresh: true)
     }
+
     func setSession(owner: Int64?, credential: NeteaseCredential?) async {
         guard !Task.isCancelled else { return }
-        let nextOwner = owner.map(String.init) ?? "guest"
-        guard sessionTask != nil || self.owner != nextOwner || self.credential != credential else { return }
-        let generation = sessionScope.advance()
-        let previousSession = sessionTask
-        previousSession?.cancel()
-        var pending = SessionTaskBag()
-        artworkLoader.takePending(into: &pending)
-        let drain = sessionScope.cancelAndDrain(pending)
-        searchID = UUID(); suggestionID = UUID(); categoryID = UUID()
-        searchTask = nil; suggestionTask = nil; categoriesTask = nil; categoryTask = nil
-        self.owner = nextOwner; self.credential = credential
-        request = nil; page = nil; cache = [:]; isLoading = false; isLoadingMore = false
-        suggestions = .init(keywords: [], resources: []); error = nil; moreError = nil; suggestionError = nil
-        history = defaults.stringArray(forKey: historyKey) ?? []
-        categories = []; categoriesError = nil; isLoadingCategories = false
-        category = nil; categoryPage = nil; categoryCache = [:]
-        isLoadingCategory = false; isLoadingMoreCategory = false; categoryError = nil; categoryMoreError = nil
-        sessionID = generation
-        let work = Task { [self] in
-            defer {
-                if self.generation == generation {
-                    sessionTask = nil
-                    isLoading = false; isLoadingMore = false; isLoadingCategories = false
-                    isLoadingCategory = false; isLoadingMoreCategory = false
-                    artworkLoader.flushPending()
-                }
-            }
-            await previousSession?.value
-            await drain.value
-        }
-        sessionTask = work
-        await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        try? await kmpStore.setSession(
+            owner: owner.map { KotlinLong(value: $0) },
+            credential: credential?.toKmp()
+        )
     }
-    private func waitForSession() async -> Bool {
-        guard !Task.isCancelled else { return false }
-        let generation = generation
-        await sessionTask?.value
-        return self.generation == generation && sessionTask == nil && !Task.isCancelled
-    }
+
     func cancelQuery() async {
-        searchID = UUID(); suggestionID = UUID()
-        let previous = [searchTask, suggestionTask].compactMap { $0 }
-        searchTask = nil; suggestionTask = nil
-        previous.forEach { $0.cancel() }
-        isLoading = false; isLoadingMore = false
-        suggestions = .init(keywords: [], resources: []); suggestionError = nil
-        for task in previous { await task.value }
+        try? await kmpStore.cancelQuery()
     }
-    func cachedArtwork(_ remote: URL) -> URL? { artworkLoader.cachedURL(remote) }
-    func cachedArtworkFile(_ remote: URL) async -> URL? { await artworkLoader.cachedFile(remote) }
-    func resolveArtworkFile(_ remote: URL, cachedOnly: Bool = false) async -> URL? {
-        await artworkLoader.resolveFile(remote, cachedOnly: cachedOnly)
-    }
-    func requestArtwork(_ remote: URL) { artworkLoader.request([remote], demand: .foreground) }
-    private func prefetchArtwork(in page: NeteaseSearchPage) {
-        var urls: [URL] = []
-        urls.reserveCapacity(NeteaseArtworkPrefetch.searchResults)
-        for group in page.groups {
-            for item in group.items {
-                if let url = item.artworkURL {
-                    urls.append(url)
-                    if urls.count >= NeteaseArtworkPrefetch.searchResults { break }
-                }
-            }
-            if urls.count >= NeteaseArtworkPrefetch.searchResults { break }
-        }
-        guard !urls.isEmpty else { return }
-        artworkLoader.request(urls, notifyCached: false, demand: .prefetch)
-    }
+
     func recent() -> [String] {
-        guard sessionTask == nil else { return [] }
-        return defaults.stringArray(forKey: historyKey) ?? []
+        guard !isChangingSession else { return [] }
+        return history
     }
+
     func record(_ query: String) {
-        guard sessionTask == nil else { return }
-        let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return }
-        let updated = Array(([value] + recent().filter { $0 != value }).prefix(20))
-        defaults.set(updated, forKey: historyKey)
-        history = updated
+        guard !isChangingSession else { return }
+        let storeBox = SendableBox(kmpStore)
+        Task { try? await storeBox.value.recordHistory(query: query) }
     }
+
     func removeHistory(_ query: String?) {
-        guard sessionTask == nil else { return }
-        let updated = query.map { word in recent().filter { $0 != word } } ?? []
-        defaults.set(updated, forKey: historyKey)
-        history = updated
+        guard !isChangingSession else { return }
+        let storeBox = SendableBox(kmpStore)
+        Task { try? await storeBox.value.removeHistory(query: query) }
     }
-    private var historyKey: String { AppDefaultsKey.onlineSearchHistory(owner: owner) }
 
     func loadCategories(force: Bool = false) async {
-        guard await waitForSession() else { return }
-        if let categoriesTask { await categoriesTask.value; return }
-        guard force || categories.isEmpty else { return }
-        let generation = generation, credential = credential
-        isLoadingCategories = true; categoriesError = nil
-        let work = sessionScope.task { [self] in
-            defer { if self.generation == generation { isLoadingCategories = false } }
-            do {
-                let values = try await client.categories(credential: credential)
-                guard !Task.isCancelled, self.generation == generation else { return }
-                categories = values
-            } catch is CancellationError { }
-            catch {
-                guard !Task.isCancelled, self.generation == generation else { return }
-                sessionScope.report(error, revision: generation, signedIn: credential != nil)
-                categoriesError = error.localizedDescription
-            }
-        }
-        categoriesTask = work
-        await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-        if self.generation == generation { categoriesTask = nil }
+        guard !Task.isCancelled else { return }
+        try? await kmpStore.loadCategories(force: force)
     }
 
     func openCategory(_ name: String, force: Bool = false) async {
-        guard await waitForSession(), !Task.isCancelled else { return }
-        if !force, category == name, let categoryTask { await categoryTask.value; return }
-        let id = UUID(); categoryID = id
-        let enteredGeneration = generation
-        let previous = categoryTask; previous?.cancel(); categoryTask = nil
-        await previous?.value
-        guard categoryID == id, generation == enteredGeneration else { return }
-        guard !Task.isCancelled else {
-            isLoadingCategory = false
-            isLoadingMoreCategory = false
-            return
-        }
-        if category != name { categoryPage = nil }
-        category = name; categoryError = nil; categoryMoreError = nil; isLoadingMoreCategory = false
-        if !force, let cached = categoryCache[name] { categoryPage = cached; isLoadingCategory = false; prefetchArtwork(in: cached); return }
-        let generation = generation, credential = credential
-        isLoadingCategory = true
-        let work = sessionScope.task { [self] in
-            defer { if self.generation == generation, categoryID == id { isLoadingCategory = false } }
-            do {
-                let result = try await client.playlists(category: name, credential: credential)
-                guard !Task.isCancelled, self.generation == generation, categoryID == id else { return }
-                categoryPage = result; categoryCache[name] = result
-                prefetchArtwork(in: result)
-            } catch is CancellationError { }
-            catch {
-                guard !Task.isCancelled, self.generation == generation, categoryID == id else { return }
-                sessionScope.report(error, revision: generation, signedIn: credential != nil)
-                categoryError = error.localizedDescription
-            }
-        }
-        categoryTask = work
-        await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-        if categoryID == id { categoryTask = nil }
+        guard !Task.isCancelled else { return }
+        try? await kmpStore.openCategory(name: name, force: force)
     }
 
     func loadMoreCategory() async {
-        guard await waitForSession() else { return }
-        guard categoryTask == nil, let category, let old = categoryPage, old.hasMore else { return }
-        let id = UUID(); categoryID = id
-        let generation = generation, credential = credential
-        isLoadingMoreCategory = true; categoryMoreError = nil
-        let work = sessionScope.task { [self] in
-            defer { if self.generation == generation, categoryID == id { isLoadingMoreCategory = false } }
-            do {
-                let incoming = try await client.playlists(category: category, offset: old.nextOffset, credential: credential)
-                guard !Task.isCancelled, self.generation == generation, categoryID == id else { return }
-                let result = Self.merging(old, incoming)
-                categoryPage = result; categoryCache[category] = result
-                prefetchArtwork(in: incoming)
-            } catch is CancellationError { }
-            catch {
-                guard !Task.isCancelled, self.generation == generation, categoryID == id else { return }
-                sessionScope.report(error, revision: generation, signedIn: credential != nil)
-                categoryMoreError = error.localizedDescription
-            }
-        }
-        categoryTask = work
-        await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-        if categoryID == id { categoryTask = nil }
+        guard !Task.isCancelled else { return }
+        try? await kmpStore.loadMoreCategory()
     }
 
     func suggest(_ query: String) async {
-        guard await waitForSession() else { return }
-        let id = UUID(); suggestionID = id
-        let enteredGeneration = generation
-        let previous = suggestionTask; previous?.cancel(); suggestionTask = nil
-        await previous?.value
-        guard suggestionID == id, generation == enteredGeneration, !Task.isCancelled else { return }
-        suggestions = .init(keywords: [], resources: []); suggestionError = nil
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return }
-        let generation = generation, credential = credential
-        let work = sessionScope.task { [self] in
-            do {
-                try await Task.sleep(for: .milliseconds(300))
-                let result = try await client.suggestions(query, credential: credential,
-                    onAuthenticationRequired: sessionScope.authenticationHandler(signedIn: credential != nil))
-                guard !Task.isCancelled, self.generation == generation, suggestionID == id else { return }
-                suggestions = result
-            } catch is CancellationError { }
-            catch {
-                guard !Task.isCancelled, self.generation == generation, suggestionID == id else { return }
-                sessionScope.report(error, revision: generation, signedIn: credential != nil)
-                suggestionError = error.localizedDescription
-            }
-        }
-        suggestionTask = work
-        await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-        if suggestionID == id { suggestionTask = nil }
+        guard !Task.isCancelled else { return }
+        try? await kmpStore.suggest(query: query)
     }
 
     func search(_ query: String, kind: NeteaseSearchKind, force: Bool = false) async {
-        guard await waitForSession() else { return }
-        let next = Request(query: query.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind)
-        if !force, request == next, let searchTask { await searchTask.value; return }
-        let id = UUID(); searchID = id
-        let enteredGeneration = generation
-        let previous = searchTask; previous?.cancel(); searchTask = nil
-        suggestionTask?.cancel()
-        await previous?.value
-        guard searchID == id, generation == enteredGeneration else { return }
-        guard !Task.isCancelled else { isLoading = false; isLoadingMore = false; return }
-        let changed = request != next
-        if request?.query != next.query { cache = [:] }
-        request = next; error = nil; moreError = nil; isLoadingMore = false
-        guard !next.query.isEmpty else { page = nil; isLoading = false; return }
-        if !force, let cached = cache[next] { page = cached; isLoading = false; prefetchArtwork(in: cached); return }
-        if changed { page = nil }
-        isLoading = true
-        let generation = generation, credential = credential
-        let work = sessionScope.task { [self] in
-            defer { if self.generation == generation, searchID == id { isLoading = false } }
-            do {
-                let result = try await client.search(next.query, kind: next.kind, credential: credential,
-                    onAuthenticationRequired: sessionScope.authenticationHandler(signedIn: credential != nil))
-                guard !Task.isCancelled, self.generation == generation, searchID == id else { return }
-                page = result; cache[next] = result
-                prefetchArtwork(in: result)
-            } catch is CancellationError { }
-            catch {
-                guard !Task.isCancelled, self.generation == generation, searchID == id else { return }
-                sessionScope.report(error, revision: generation, signedIn: credential != nil)
-                self.error = error.localizedDescription
-            }
-        }
-        searchTask = work
-        await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-        if searchID == id { searchTask = nil }
+        guard !Task.isCancelled else { return }
+        try? await kmpStore.search(query: query, kind: kind.toKmp(), force: force)
     }
 
     func loadMore() async {
-        guard await waitForSession() else { return }
-        guard searchTask == nil, let request, request.kind != .combined, let old = page, old.hasMore else { return }
-        let id = UUID(); searchID = id
-        let generation = generation, credential = credential
-        isLoadingMore = true; moreError = nil
-        let work = sessionScope.task { [self] in
-            defer { if self.generation == generation, searchID == id { isLoadingMore = false } }
-            do {
-                let incoming = try await client.search(request.query, kind: request.kind, offset: old.nextOffset, credential: credential,
-                    onAuthenticationRequired: sessionScope.authenticationHandler(signedIn: credential != nil))
-                guard !Task.isCancelled, self.generation == generation, searchID == id else { return }
-                let combined = Self.merging(old, incoming)
-                page = combined; cache[request] = combined
-                prefetchArtwork(in: incoming)
-            } catch is CancellationError { }
-            catch {
-                guard !Task.isCancelled, self.generation == generation, searchID == id else { return }
-                sessionScope.report(error, revision: generation, signedIn: credential != nil)
-                moreError = error.localizedDescription
-            }
-        }
-        searchTask = work
-        await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-        if searchID == id { searchTask = nil }
+        guard !Task.isCancelled else { return }
+        try? await kmpStore.loadMore()
     }
-    static func merging(_ old: NeteaseSearchPage, _ incoming: NeteaseSearchPage) -> NeteaseSearchPage {
-        var groups = old.groups
-        var added = 0
-        for group in incoming.groups {
-            if let index = groups.firstIndex(where: { $0.kind == group.kind }) {
-                var seen = Set(groups[index].items.map(\.id))
-                let items = group.items.filter { seen.insert($0.id).inserted }
-                groups[index].items += items; groups[index].hasMore = group.hasMore; added += items.count
-            } else { groups.append(group); added += group.items.count }
+
+    func cachedArtwork(_ remote: URL) -> URL? {
+        guard !isChangingSession else { return nil }
+        return artworkCache.cachedURL(for: remote, scope: artworkScope)
+    }
+
+    func cachedArtworkFile(_ remote: URL) async -> URL? {
+        guard !isChangingSession, !Task.isCancelled else { return nil }
+        let revision = sessionID
+        let owner = artworkScope
+        let file = await artworkCache.cachedFileURL(for: remote, scope: owner)
+        guard !isChangingSession, revision == sessionID, owner == artworkScope else { return nil }
+        return file
+    }
+
+    func resolveArtworkFile(_ remote: URL, cachedOnly: Bool = false) async -> URL? {
+        guard !isChangingSession, !Task.isCancelled else { return nil }
+        let revision = sessionID
+        let owner = artworkScope
+        if let existing = await artworkCache.cachedFileURL(for: remote, scope: owner) {
+            guard !isChangingSession, revision == sessionID, owner == artworkScope else { return nil }
+            return existing
         }
-        return .init(groups: groups, nextOffset: incoming.nextOffset,
-                     hasMore: incoming.hasMore && incoming.nextOffset > old.nextOffset && added > 0)
+        guard !cachedOnly, remote.scheme == "https" else { return nil }
+        guard let file = try? await artworkCache.imageURL(for: remote, scope: owner, demand: .foreground),
+              !isChangingSession, revision == sessionID, owner == artworkScope else { return nil }
+        PerformanceDiagnostics.event("ArtworkReady")
+        onArtworkChange?([remote])
+        return file
+    }
+
+    func requestArtwork(_ remote: URL) {
+        kmpStore.requestArtwork(remote: remote.absoluteString)
+    }
+
+    static func merging(_ old: NeteaseSearchPage, _ incoming: NeteaseSearchPage) -> NeteaseSearchPage {
+        NeteaseSearchPage(
+            kmp: NeoMusicCore.NeteaseSearchStore.companion.mergePages(
+                old: old.toKmp(),
+                incoming: incoming.toKmp()
+            )
+        )
     }
 }

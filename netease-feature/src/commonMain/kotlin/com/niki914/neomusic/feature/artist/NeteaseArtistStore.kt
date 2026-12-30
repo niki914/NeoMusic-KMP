@@ -147,6 +147,7 @@ class NeteaseArtistStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun activate(session: SavedSession?, refresh: Boolean = true) {
         if (!currentCoroutineContext().isActive) return
         val targetUserId = session?.profile?.userId
@@ -174,15 +175,18 @@ class NeteaseArtistStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun refreshAfterLogin() {
         if (!isReady || credential == null) return
         refresh(force = true)
     }
 
+    @Throws(Exception::class)
     suspend fun invalidate() {
         resetSession()
     }
 
+    @Throws(Exception::class)
     suspend fun refresh(force: Boolean = false) {
         val activeCredential = credential ?: return
         val token = sessionScope.revision
@@ -206,70 +210,33 @@ class NeteaseArtistStore(
         }
     }
 
-    suspend fun loadArtist(id: Long, force: Boolean = false) = detailLoader.loadArtist(id, force)
-
-    suspend fun loadArtistSongs(id: Long, force: Boolean = false) = detailLoader.loadArtistSongs(id, force)
-
-    suspend fun retryArtistDetail(part: ArtistDetailPart, id: Long) = detailLoader.retryArtistDetail(part, id)
-
-    suspend fun loadAlbum(id: Long, force: Boolean = false) = detailLoader.loadAlbum(id, force)
-
-    suspend fun track(id: Long): Track = detailLoader.track(id)
-
-    suspend fun prepareArtistPlayback(id: Long): Boolean = detailLoader.prepareArtistPlayback(id)
-
-    suspend fun prepareAlbumPlayback(id: Long): Boolean = detailLoader.prepareAlbumPlayback(id)
-
-    suspend fun setArtistSubscribed(id: Long, subscribed: Boolean) =
-        setSubscription(id = id, subscribed = subscribed, isArtist = true)
-
-    suspend fun setAlbumSubscribed(id: Long, subscribed: Boolean) =
-        setSubscription(id = id, subscribed = subscribed, isArtist = false)
-
+    @Throws(Exception::class) suspend fun loadArtist(id: Long, force: Boolean = false) = detailLoader.loadArtist(id, force)
+    @Throws(Exception::class) suspend fun loadArtistSongs(id: Long, force: Boolean = false) = detailLoader.loadArtistSongs(id, force)
+    @Throws(Exception::class) suspend fun retryArtistDetail(part: ArtistDetailPart, id: Long) = detailLoader.retryArtistDetail(part, id)
+    @Throws(Exception::class) suspend fun loadAlbum(id: Long, force: Boolean = false) = detailLoader.loadAlbum(id, force)
+    @Throws(Exception::class) suspend fun track(id: Long): Track = detailLoader.track(id)
+    @Throws(Exception::class) suspend fun prepareArtistPlayback(id: Long): Boolean = detailLoader.prepareArtistPlayback(id)
+    @Throws(Exception::class) suspend fun prepareAlbumPlayback(id: Long): Boolean = detailLoader.prepareAlbumPlayback(id)
+    @Throws(Exception::class) suspend fun setArtistSubscribed(id: Long, subscribed: Boolean) = setSubscription(id, subscribed, true)
+    @Throws(Exception::class) suspend fun setAlbumSubscribed(id: Long, subscribed: Boolean) = setSubscription(id, subscribed, false)
     fun cachedTrack(id: Long): Track? = trackIndex.get(id)
-
     fun cachedTracks(): List<Track> = trackIndex.allSorted()
-
-    suspend fun restoreCachedTracks(ids: Set<Long>): List<Track> = trackIndex.restoreFromCache(
-        ids = ids,
-        pageCache = pageCache,
-        owner = currentCacheScope(),
-        sessionScope = sessionScope,
-        token = sessionScope.revision,
-        isReady = { isReady },
-    )
-
+    @Throws(Exception::class) suspend fun restoreCachedTracks(ids: Set<Long>): List<Track> =
+        trackIndex.restoreFromCache(ids, pageCache, currentCacheScope(), sessionScope, sessionScope.revision) { isReady }
     fun albumAddedAtMs(albumId: Long): Long? = subscriptions.albumAdditions.dateMs(albumId)
-
-    fun knownPortraitUrl(artistId: Long): String? {
-        subscriptions.knownSubscribedArtistPortrait(artistId)?.let { return it }
-        detailLoader.details[artistId]?.artist?.artworkUrl
-            ?.takeIf { ArtistPortraitDownloader.isArtistPortrait(it) }
-            ?.let { return it }
-        return subscriptions.knownAlbumCreditPortrait(artistId)
-    }
-
+    fun knownPortraitUrl(artistId: Long): String? =
+        subscriptions.knownSubscribedArtistPortrait(artistId)
+            ?: detailLoader.details[artistId]?.artist?.artworkUrl?.takeIf(ArtistPortraitDownloader::isArtistPortrait)
+            ?: subscriptions.knownAlbumCreditPortrait(artistId)
     fun libraryPortraitFile(artistId: Long): String? = portraitQueue.libraryPortraitFile(artistId)
-
-    suspend fun prepareLibraryPortrait(artistId: Long) = portraitQueue.prepare(artistId)
-
-    suspend fun restoreCachedLibraryPortrait(
-        artistId: Long,
-        expectedRevision: Long = sessionScope.revision,
-    ): String? = portraitQueue.restoreCachedPortrait(artistId, expectedRevision)
-
+    @Throws(Exception::class) suspend fun prepareLibraryPortrait(artistId: Long) = portraitQueue.prepare(artistId)
+    @Throws(Exception::class) suspend fun restoreCachedLibraryPortrait(artistId: Long, expectedRevision: Long = sessionScope.revision): String? =
+        portraitQueue.restoreCachedPortrait(artistId, expectedRevision)
     fun cachedArtworkUrl(remote: String): String? = artworkLoader.cachedUrl(remote)
-
-    suspend fun cachedArtworkFilePath(remote: String): String? = artworkLoader.cachedFilePath(remote)
-
-    suspend fun resolveArtworkFile(remote: String, cachedOnly: Boolean = false): String? =
-        artworkLoader.resolveFile(remote, cachedOnly)
-
-    fun requestArtwork(urls: List<String>, demand: ArtworkDemand = ArtworkDemand.STANDARD) {
-        artworkLoader.request(urls, demand = demand)
-    }
-
-    suspend fun waitForCacheWrites() {
+    @Throws(Exception::class) suspend fun cachedArtworkFilePath(remote: String): String? = artworkLoader.cachedFilePath(remote)
+    @Throws(Exception::class) suspend fun resolveArtworkFile(remote: String, cachedOnly: Boolean = false): String? = artworkLoader.resolveFile(remote, cachedOnly)
+    fun requestArtwork(urls: List<String>, demand: ArtworkDemand = ArtworkDemand.STANDARD) = artworkLoader.request(urls, demand = demand)
+    @Throws(Exception::class) suspend fun waitForCacheWrites() {
         cacheWriter.flush()
         portraitQueue.flushPendingSaves()
     }

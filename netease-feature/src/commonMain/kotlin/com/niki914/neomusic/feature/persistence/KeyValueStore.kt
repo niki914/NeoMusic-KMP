@@ -10,18 +10,24 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 interface KeyValueStore {
+    @Throws(Exception::class)
     suspend fun getString(key: String): String?
+    @Throws(Exception::class)
     suspend fun putString(key: String, value: String)
+    @Throws(Exception::class)
     suspend fun remove(key: String)
 }
 
+@Throws(Exception::class)
 suspend fun KeyValueStore.getInt(key: String, defaultValue: Int = 0): Int =
     getString(key)?.toIntOrNull() ?: defaultValue
 
+@Throws(Exception::class)
 suspend fun KeyValueStore.putInt(key: String, value: Int) {
     putString(key, value.toString())
 }
 
+@Throws(Exception::class)
 suspend fun KeyValueStore.getBoolean(key: String, defaultValue: Boolean = false): Boolean =
     when (getString(key)?.lowercase()) {
         "true", "1" -> true
@@ -29,10 +35,12 @@ suspend fun KeyValueStore.getBoolean(key: String, defaultValue: Boolean = false)
         else -> defaultValue
     }
 
+@Throws(Exception::class)
 suspend fun KeyValueStore.putBoolean(key: String, value: Boolean) {
     putString(key, value.toString())
 }
 
+@Throws(Exception::class)
 suspend fun KeyValueStore.getStringList(key: String): List<String> {
     val raw = getString(key) ?: return emptyList()
     return try {
@@ -44,6 +52,7 @@ suspend fun KeyValueStore.getStringList(key: String): List<String> {
     }
 }
 
+@Throws(Exception::class)
 suspend fun KeyValueStore.putStringList(key: String, value: List<String>) {
     putString(key, Json.encodeToString(value))
 }

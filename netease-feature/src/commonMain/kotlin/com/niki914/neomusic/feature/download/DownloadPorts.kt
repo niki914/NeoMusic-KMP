@@ -17,10 +17,18 @@ sealed interface DownloadTransportEvent {
 
 interface DownloadTransport {
     val events: Flow<DownloadTransportEvent>
+    @Throws(Exception::class)
     suspend fun activeTransferPolicies(): Map<String, Boolean?>
+    @Throws(Exception::class)
     suspend fun startDownload(jobId: String, url: String, allowsCellular: Boolean)
+    @Throws(Exception::class)
     suspend fun cancel(jobIds: Set<String>)
     fun invalidate() {}
+}
+
+interface BackgroundSessionResumer {
+    @Throws(Exception::class)
+    suspend fun resume()
 }
 
 data class ProcessedAudioResult(
@@ -29,6 +37,7 @@ data class ProcessedAudioResult(
 )
 
 interface AudioPostProcessor {
+    @Throws(Exception::class)
     suspend fun process(
         jobId: String,
         stagedRelativePath: String,
@@ -40,6 +49,7 @@ interface AudioPostProcessor {
 }
 
 interface BoundedArtworkFetcher {
+    @Throws(Exception::class)
     suspend fun fetch(url: String, maxBytes: Int = DEFAULT_MAX_BYTES): ByteArray?
 
     companion object {

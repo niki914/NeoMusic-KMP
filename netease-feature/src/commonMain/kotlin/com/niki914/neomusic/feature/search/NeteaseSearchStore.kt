@@ -99,10 +99,12 @@ class NeteaseSearchStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun activate(session: SavedSession?, refresh: Boolean = true) {
         setSession(owner = session?.profile?.userId, credential = session?.credential)
     }
 
+    @Throws(Exception::class)
     suspend fun setSession(owner: Long?, credential: AuthCredential?) {
         if (!currentCoroutineContext().isActive) return
         val nextOwner = owner?.toString() ?: GUEST_OWNER
@@ -171,6 +173,7 @@ class NeteaseSearchStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun cancelQuery() {
         activeSearchId = ++searchIdCounter
         activeSuggestionId = ++suggestionIdCounter
@@ -189,6 +192,7 @@ class NeteaseSearchStore(
         previous.forEach { it.join() }
     }
 
+    @Throws(Exception::class)
     suspend fun loadHistory(): List<String> {
         if (sessionJob != null) return emptyList()
         val revision = sessionScope.revision
@@ -201,6 +205,7 @@ class NeteaseSearchStore(
         return loaded
     }
 
+    @Throws(Exception::class)
     suspend fun recordHistory(query: String) {
         if (sessionJob != null) return
         val value = query.trim()
@@ -216,6 +221,7 @@ class NeteaseSearchStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun removeHistory(query: String?) {
         if (sessionJob != null) return
         val revision = sessionScope.revision
@@ -229,12 +235,16 @@ class NeteaseSearchStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun loadCategories(force: Boolean = false) = categories.loadCategories(force)
 
+    @Throws(Exception::class)
     suspend fun openCategory(name: String, force: Boolean = false) = categories.openCategory(name, force)
 
+    @Throws(Exception::class)
     suspend fun loadMoreCategory() = categories.loadMoreCategory()
 
+    @Throws(Exception::class)
     suspend fun suggest(query: String) {
         if (!waitForSession()) return
         val id = ++suggestionIdCounter
@@ -276,6 +286,7 @@ class NeteaseSearchStore(
         }
     }
 
+    @Throws(Exception::class)
     suspend fun search(query: String, kind: SearchKind, force: Boolean = false) {
         if (!waitForSession()) return
         val next = SearchRequest(query = query.trim(), kind = kind)
@@ -319,6 +330,7 @@ class NeteaseSearchStore(
         runSearchJob(id, next, offset = 0, oldPage = null)
     }
 
+    @Throws(Exception::class)
     suspend fun loadMore() {
         if (!waitForSession()) return
         val request = currentState.request ?: return
@@ -375,8 +387,10 @@ class NeteaseSearchStore(
 
     fun cachedArtworkUrl(remote: String): String? = artworkLoader.cachedUrl(remote)
 
+    @Throws(Exception::class)
     suspend fun cachedArtworkFilePath(remote: String): String? = artworkLoader.cachedFilePath(remote)
 
+    @Throws(Exception::class)
     suspend fun resolveArtworkFile(remote: String, cachedOnly: Boolean = false): String? =
         artworkLoader.resolveFile(remote, cachedOnly)
 

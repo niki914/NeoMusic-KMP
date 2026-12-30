@@ -36,6 +36,7 @@ class AvatarSnapshotStore(
 ) {
     private val store = AtomicJsonStore(fs, FILE_NAME)
 
+    @Throws(Exception::class)
     suspend fun load(): AvatarSnapshot? {
         val raw = store.readTextWithFallback() ?: return null
         if (raw.encodeToByteArray().size > MAXIMUM_FILE_BYTES) return null
@@ -55,6 +56,7 @@ class AvatarSnapshotStore(
         )
     }
 
+    @Throws(Exception::class)
     suspend fun save(snapshot: AvatarSnapshot): Boolean {
         if (snapshot.imageBytes.isEmpty()) return false
         val dto = AvatarSnapshotDto.fromImageBytes(
@@ -68,6 +70,7 @@ class AvatarSnapshotStore(
         return true
     }
 
+    @Throws(Exception::class)
     suspend fun clear() {
         store.delete()
     }
