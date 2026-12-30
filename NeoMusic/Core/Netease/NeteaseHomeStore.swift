@@ -137,7 +137,8 @@ final class NeteaseHomeStore {
             deviceId: client.transport.deviceID,
             keyValueStore: nil,
             clock: SystemFeatureClock.shared,
-            networkTypeDebounceMs: 0
+            networkTypeDebounceMs: 0,
+            featureLogger: AppLoggerFeatureLogger()
         )
         self.init(
             ownedRuntime: runtime,

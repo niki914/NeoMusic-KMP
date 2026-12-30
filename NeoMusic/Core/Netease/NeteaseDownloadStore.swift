@@ -155,7 +155,8 @@ final class NeteaseDownloadStore {
             deviceId: nil,
             keyValueStore: UserDefaultsKeyValueStoreAdapter(defaults: defaults),
             clock: SystemFeatureClock.shared,
-            networkTypeDebounceMs: 3000
+            networkTypeDebounceMs: 3000,
+            featureLogger: NoopFeatureLogger.shared
         )
         self.init(
             ownedRuntime: runtime,

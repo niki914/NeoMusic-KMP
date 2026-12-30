@@ -91,7 +91,8 @@ final class NeteaseAccount {
             deviceId: client.deviceID,
             keyValueStore: UserDefaultsKeyValueStoreAdapter(defaults: defaults),
             clock: SystemFeatureClock.shared,
-            networkTypeDebounceMs: 3_000
+            networkTypeDebounceMs: 3_000,
+            featureLogger: AppLoggerFeatureLogger()
         )
         let streamCache = OnlineAudioCacheStore(
             kmpStore: runtime.audioCacheStore,
@@ -184,7 +185,8 @@ final class NeteaseAccount {
             deviceId: "test-account-bridge",
             keyValueStore: nil,
             clock: SystemFeatureClock.shared,
-            networkTypeDebounceMs: 0
+            networkTypeDebounceMs: 0,
+            featureLogger: AppLoggerFeatureLogger()
         )
         let initialSnapshot = startupAvatar.map { snapshot in
             AccountAvatarSnapshot(
