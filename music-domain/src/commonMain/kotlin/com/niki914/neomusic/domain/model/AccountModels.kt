@@ -26,7 +26,7 @@ class AuthCredential(token: String, csrfToken: String? = null) {
 
     override fun hashCode(): Int = 31 * token.hashCode() + (csrfToken?.hashCode() ?: 0)
 
-    override fun toString(): String = "AuthCredential(token=$token, csrfToken=$csrfToken)"
+    override fun toString(): String = "AuthCredential(token=***, csrfToken=***)"
 
     companion object {
         fun normalized(token: String, csrfToken: String? = null): AuthCredential =

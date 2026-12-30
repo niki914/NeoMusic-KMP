@@ -40,6 +40,14 @@ class DailyHistoryStore(
     }
 
     @Throws(Exception::class)
+    suspend fun loadAll(userId: Long): List<DailySnapshot> {
+        if (userId <= 0L) return emptyList()
+        return fs.listEntries("$HISTORY_DIR/$userId")
+            .filter { it.endsWith(".json") }
+            .mapNotNull { name -> load(userId, name.removeSuffix(".json")) }
+    }
+
+    @Throws(Exception::class)
     suspend fun deleteAll(userId: Long) {
         if (userId <= 0L) return
         fs.deleteRecursively("$HISTORY_DIR/$userId")

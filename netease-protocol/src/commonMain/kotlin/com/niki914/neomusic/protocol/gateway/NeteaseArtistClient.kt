@@ -95,7 +95,7 @@ internal class NeteaseArtistClient(
             val rawAlbums = page.arr("hotAlbums") ?: throw DomainError.InvalidResponse()
             val more = page.bool("more") ?: throw DomainError.InvalidResponse()
             val albums = rawAlbums.mapNotNull { (it as? JsonObject)?.let(NeteaseSongPayloadParser::parseAlbum) }
-            PageResult(items = albums, hasMore = more, advance = albums.size)
+            PageResult(items = albums, hasMore = more, advance = rawAlbums.size)
         }
 
     suspend fun similarArtists(id: Long, credential: AuthCredential?): List<ArtistRef> {
@@ -129,7 +129,7 @@ internal class NeteaseArtistClient(
             val raw = page.arr("data") ?: throw DomainError.InvalidResponse()
             val hasMore = page.bool("hasMore") ?: throw DomainError.InvalidResponse()
             val items = raw.mapNotNull { (it as? JsonObject)?.let(NeteaseSongPayloadParser::parseArtistRef) }
-            PageResult(items = items, hasMore = hasMore, advance = items.size)
+            PageResult(items = items, hasMore = hasMore, advance = raw.size)
         }
 
     suspend fun subscribedAlbums(credential: AuthCredential): List<Album> =
@@ -148,6 +148,6 @@ internal class NeteaseArtistClient(
             val raw = page.arr("data") ?: throw DomainError.InvalidResponse()
             val hasMore = page.bool("hasMore") ?: throw DomainError.InvalidResponse()
             val items = raw.mapNotNull { (it as? JsonObject)?.let(NeteaseSongPayloadParser::parseAlbum) }
-            PageResult(items = items, hasMore = hasMore, advance = items.size)
+            PageResult(items = items, hasMore = hasMore, advance = raw.size)
         }
 }

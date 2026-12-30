@@ -51,12 +51,9 @@ final class NeteaseAccountClient: Sendable {
         }
     }
 
-    func clearSessionCookies(for credential: NeteaseCredential) {
-        let box = gatewayBox
+    func clearSessionCookies(for credential: NeteaseCredential) async throws {
         let kmpCredential = credential.toKmp()
-        Task.detached {
-            try? await box.value.clearSessionCookies(credential: kmpCredential)
-        }
+        try await gatewayBox.value.clearSessionCookies(credential: kmpCredential)
     }
 
     private static func randomHex(byteCount: Int) -> String {

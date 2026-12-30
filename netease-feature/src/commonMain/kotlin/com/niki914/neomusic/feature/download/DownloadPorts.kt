@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.withLock
 
 sealed interface DownloadTransportEvent {
     data class Progress(val jobId: String, val fraction: Double) : DownloadTransportEvent
+    data class Waiting(val jobId: String) : DownloadTransportEvent
     data class Staged(val jobId: String, val stagedFilename: String) : DownloadTransportEvent
     data class Failed(
         val jobId: String,

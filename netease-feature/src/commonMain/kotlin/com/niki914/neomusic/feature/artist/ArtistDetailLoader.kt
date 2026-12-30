@@ -179,10 +179,11 @@ internal class ArtistDetailLoader(
             val detail = cached.detail?.toDomain()
             val restoredReleases = cached.releases?.map { it.toDomain() }
             val restoredSimilar = cached.similar?.map { it.toDomain() }
-            if (detail != null) details[id] = detail
-            if (restoredReleases != null) releases[id] = restoredReleases
-            if (restoredSimilar != null) similar[id] = restoredSimilar
-            if (cached.biography != null) biographies[id] = cached.biography
+            // WHY: unconditional assignment — a cached page missing a section clears the stale in-memory value instead of leaving it behind (mirrors main restore).
+            if (detail != null) details[id] = detail else details.remove(id)
+            if (restoredReleases != null) releases[id] = restoredReleases else releases.remove(id)
+            if (restoredSimilar != null) similar[id] = restoredSimilar else similar.remove(id)
+            if (cached.biography != null) biographies[id] = cached.biography else biographies.remove(id)
             refreshedAtMs.putAll(cached.refreshedAtMs)
             if (detail != null) trackIndex.merge(detail.tracks, source = "artist:$id")
             publishState()

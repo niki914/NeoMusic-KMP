@@ -241,4 +241,26 @@ class NeteaseAccountStoreLoginTest {
         assertEquals(listOf(first.userId), music.purgedOwners)
         account.close()
     }
+
+    @Test
+    fun cookieClearFailureBeforePersistAbortsLoginWithoutSaving() = runTest {
+        val storage = AccountTestStorage()
+        val firstCred = AuthCredential("first")
+        val secondCred = AuthCredential("second")
+        val account = makeTestAccount(
+            backgroundScope,
+            storage,
+            validate = { if (it == firstCred) first else second },
+        )
+        account.completeLogin(firstCred)
+        storage.clearCookiesError = IllegalStateException("jar stuck")
+
+        assertFailsWith<IllegalStateException> {
+            account.completeLogin(secondCred)
+        }
+
+        assertEquals(first, storage.saved?.profile)
+        assertEquals(first, account.currentState.profile)
+        account.close()
+    }
 }

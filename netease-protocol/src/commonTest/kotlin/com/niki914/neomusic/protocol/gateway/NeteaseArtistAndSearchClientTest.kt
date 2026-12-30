@@ -66,6 +66,21 @@ class NeteaseArtistAndSearchClientTest {
     }
 
     @Test
+    fun artistAlbumsAdvanceByRawCountWhenEntryMalformed() = runTest {
+        val client = makeTestHttpClient { req ->
+            val offset = decryptOffset(req.body as ByteArrayContent)
+            if (offset == 0) {
+                respond("""{"code":200,"hotAlbums":[{"id":100,"name":"A1","publishTime":1672502400000,"size":10,"artists":[{"id":10,"name":"Artist 10"}]},{}],"more":true}""")
+            } else {
+                assertEquals(2, offset)
+                respond("""{"code":200,"hotAlbums":[{"id":103,"name":"A3","publishTime":1672502400000,"size":5,"artist":{"id":10,"name":"Artist 10"}}],"more":false}""")
+            }
+        }
+        val artist = NeteaseArtistClient(client)
+        assertEquals(listOf(100L, 103L), artist.artistAlbums(10L, null).map { it.id })
+    }
+
+    @Test
     fun searchCategoriesPlaylistsAndCombinedOrTypedSearchWithEnrichment() = runTest {
         var authEvents = 0
         val client = makeTestHttpClient { req ->

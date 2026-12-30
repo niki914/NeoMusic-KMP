@@ -168,7 +168,7 @@ class RoomPersistenceTest {
             val batch = store.loadRawBatch("u1", listOf("playlist:1", "album:1", "missing"))
             assertEquals(setOf("playlist:1", "album:1"), batch.keys)
 
-            val scanned = store.reducePrefixJson<CachedSample, MutableMap<String, CachedSample>>(
+            val scanned = store.forEachPrefixJson<CachedSample, MutableMap<String, CachedSample>>(
                 scope = "u1",
                 prefix = "playlist:",
                 initial = mutableMapOf(),
@@ -189,6 +189,28 @@ class RoomPersistenceTest {
             assertNull(store.loadRaw("u1", "single:corrupt"))
         } finally {
             db.close()
+        }
+    }
+
+    @Test
+    fun corruptDatabaseFileIsDeletedAndRebuilt() = runTest {
+        withFileBackedDatabase { path, openDatabase ->
+            openDatabase().close()
+            val dir = path.substringBeforeLast('/')
+            val name = path.substringAfterLast('/')
+            platformFileSystem(dir).writeBytesAtomically(name, "not-a-database".encodeToByteArray())
+            val db = openDatabase()
+            try {
+                val pageStore = RoomPageCacheStore(
+                    dao = db.pageCacheDao(),
+                    namespace = PageCacheNamespaces.MUSIC,
+                    clockMillis = { 30_000L },
+                )
+                pageStore.saveRaw("user-1", "after-corruption", byteArrayOf(4, 2))
+                assertContentEquals(byteArrayOf(4, 2), pageStore.loadRaw("user-1", "after-corruption"))
+            } finally {
+                db.close()
+            }
         }
     }
 

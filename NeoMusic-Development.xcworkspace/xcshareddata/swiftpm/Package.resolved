@@ -1,5 +1,5 @@
 {
-  "originHash" : "97dd0410b35c4441f0f0c19cbe0b80ae07fc0728b5dc2d6d4e887b13d38d74ea",
+  "originHash" : "11876d5d8686a19ef25cc7b698e877170c93b52520ef00b1386c14c9c802222e",
   "pins" : [
     {
       "identity" : "cxxtaglib",
@@ -17,6 +17,15 @@
       "state" : {
         "revision" : "f931c15092b8dc740a1944083e5622a0f1a3ca77",
         "version" : "1.0.1"
+      }
+    },
+    {
+      "identity" : "frontam",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Fab1e2000/FrontAM.git",
+      "state" : {
+        "revision" : "9cf29497184b4833beeaa1f34d0dcf07f466c27d",
+        "version" : "0.5.1"
       }
     },
     {

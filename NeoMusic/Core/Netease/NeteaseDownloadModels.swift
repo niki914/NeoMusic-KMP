@@ -262,7 +262,7 @@ struct NeteaseDownloadJob: Codable, Sendable, Equatable {
 
     func toKmp() -> DownloadJob {
         DownloadJob(
-            id: id.uuidString,
+            id: id.uuidString.lowercased(),
             ownerId: ownerID,
             metadata: metadata.toKmp(),
             requestedQuality: requestedQuality.toKmp(),

@@ -60,7 +60,7 @@ suspend inline fun <reified T> PageCacheStore.saveJson(
     saveRaw(scope, key, json.encodeToString(value).encodeToByteArray())
 }
 
-suspend inline fun <reified T, R> PageCacheStore.reducePrefixJson(
+suspend inline fun <reified T, R> PageCacheStore.forEachPrefixJson(
     scope: String,
     prefix: String,
     initial: R,

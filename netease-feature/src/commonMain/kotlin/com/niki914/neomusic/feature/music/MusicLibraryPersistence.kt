@@ -13,7 +13,7 @@ import com.niki914.neomusic.feature.persistence.dto.PlaylistDto
 import com.niki914.neomusic.feature.persistence.dto.RawLyricsDto
 import com.niki914.neomusic.feature.persistence.dto.toDto
 import com.niki914.neomusic.feature.persistence.loadJson
-import com.niki914.neomusic.feature.persistence.reducePrefixJson
+import com.niki914.neomusic.feature.persistence.forEachPrefixJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
@@ -84,7 +84,7 @@ internal class MusicLibraryPersistence(
 
     suspend fun findCachedTracks(scope: String, ids: Set<Long>): List<Track> {
         if (ids.isEmpty()) return emptyList()
-        val found = pageCache.reducePrefixJson<PlaylistDetailDto, MutableMap<Long, Track>>(
+        val found = pageCache.forEachPrefixJson<PlaylistDetailDto, MutableMap<Long, Track>>(
             scope = scope,
             prefix = PLAYLIST_PREFIX,
             initial = mutableMapOf(),
@@ -93,7 +93,7 @@ internal class MusicLibraryPersistence(
             for (trackDto in detailDto.tracks) {
                 if (trackDto.id in ids) {
                     acc[trackDto.id] = trackDto.toDomain()
-                    if (acc.size == ids.size) return@reducePrefixJson false
+                    if (acc.size == ids.size) return@forEachPrefixJson false
                 }
             }
             acc.size < ids.size

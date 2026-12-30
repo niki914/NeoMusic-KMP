@@ -140,6 +140,12 @@ internal class DownloadTransferCoordinator(
                 store.setTrackState(DownloadState.Downloading(rounded), job.metadata.track.id)
             }
 
+            is DownloadTransportEvent.Waiting -> {
+                val job = store.jobs[event.jobId] ?: return
+                if (job.cancelled || job.stagedFilename != null) return
+                store.setTrackState(DownloadState.Waiting, job.metadata.track.id)
+            }
+
             is DownloadTransportEvent.Staged -> {
                 if (event.stagedFilename != DownloadPathAndCommit.transferFilename(event.jobId)) {
                     store.featureLogger.error(
@@ -148,6 +154,13 @@ internal class DownloadTransferCoordinator(
                             "expected=${DownloadPathAndCommit.transferFilename(event.jobId)} " +
                             "actual=${event.stagedFilename}",
                     )
+                    progressReported.remove(event.jobId)
+                    store.transferring.remove(event.jobId)
+                    val job = store.jobs[event.jobId]
+                    if (job != null && !job.cancelled) {
+                        fail(event.jobId, "Staged filename mismatch for job ${event.jobId}")
+                        pump()
+                    }
                     return
                 }
                 progressReported.remove(event.jobId)

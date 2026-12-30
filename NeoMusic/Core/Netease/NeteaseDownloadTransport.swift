@@ -84,7 +84,9 @@ final class NeteaseDownloadTransport: NSObject, URLSessionDownloadDelegate, @unc
                     AppLogger.download.error("download.transport.emit_dropped kind=progress job=\(id.uuidString.lowercased(), privacy: .public)")
                 }
             case let .waiting(id):
-                AppLogger.download.notice("download.transport.waiting job=\(id.uuidString.lowercased(), privacy: .public)")
+                if !emitter.tryEmit(event: DownloadTransportEventWaiting(jobId: id.uuidString.lowercased())) {
+                    AppLogger.download.error("download.transport.emit_dropped kind=waiting job=\(id.uuidString.lowercased(), privacy: .public)")
+                }
             case let .completed(id, file):
                 if !emitter.tryEmit(
                     event: DownloadTransportEventStaged(jobId: id.uuidString.lowercased(), stagedFilename: file.lastPathComponent)
