@@ -107,6 +107,7 @@ internal class DownloadPlanner(
         build: suspend (SavedSession) -> Pair<List<DownloadTrack>, DownloadCollection?>,
     ) {
         currentCoroutineContext().ensureActive()
+        store.featureLogger.info("Download", "action.download.enqueue key=$key")
         plans[key]?.let {
             it.deferred.await()
             return
@@ -156,6 +157,10 @@ internal class DownloadPlanner(
                 throw CancellationException("Session changed during download planning")
             }
             store.publishError(error.message ?: "Download planning failed")
+            store.featureLogger.error(
+                "Download",
+                "download.plan.failed key=$key error=${error.message ?: "Download planning failed"}",
+            )
             throw error
         } finally {
             if (plans[key]?.id == planId) plans.remove(key)
