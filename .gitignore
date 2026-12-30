@@ -18,3 +18,10 @@ AccountReference/
 /previews/
 .claude/
 .hermes/
+
+.build-ipa/
+.gradle/
+.kotlin/
+.tmp/
+.idea/
+local.properties

@@ -37,4 +37,14 @@ NeoMusic 致力于成为拥有最佳 Apple 平台原生体验的音乐播放器�
 - 大范围或跨仓库改动在交付前运行 `bash scripts/verify.sh`。小范围修改按 [README](README.md#本机验证) 选择验证范围。提交前确认结果对应当前改动，测试未通过或跳过时说明影响和原因。
 - 真机体验与模拟器结果分开报告。涉及手势、动画、音频输出时说明复现路径、已验证设备及待确认项。
 - 模拟器使用约定：每台 iOS 模拟器自身约占 10–14 GB 空间，**平时只保留并使用 1 台常用模拟器**。不得擅自新建模拟器；如遇多 Agent 并行或需要额外机型（如 iPad 专项）确实需要多开一台，须先征得用户许可，任务完成后立即删除新增的模拟器以释放空间。
+
+## FrontAM fork 与本地开发
+
+- FrontAM 依赖指向本机 fork（`niki914/FrontAM`），具体 URL 与版本只以 `project.yml` 和 `Package.resolved` 为准，本文不记录版本号与 commit。
+- git remote 不要改指：FrontAM 仓 `origin` 是本机 fork，`upstream` 是原作者仓，用于同步上游提交。fork 的 `main` 定期拉取并合并上游新版本，禁止改写历史。
+- 本机在 fork 上开发修复并打 tag 后，NeoMusic 再更新锁定版本；向 upstream 提 PR 须单独授权，不默认执行。
+- 改依赖后须重新生成工程并解析依赖，使 `project.yml`、`.xcodeproj`、`Package.resolved` 三处一致，提交前复核。
+- 日常联调用 `NeoMusic-Development.xcworkspace` 的本地 `../FrontAM`（可能领先于远程锁定版本）；发版用独立工程锁定版本复验（`bash scripts/verify.sh locked`）。
+- KMP 分支对 FrontAM 的锁定与升级是独立同步任务，按该分支的 `UPSTREAM_SYNC.md` 处理，不随本节自动升级。
+
 - 正式发布按[发版检查清单](docs/release-checklist.md)逐项执行，记录提交、FrontAM 来源、测试数量、失败与跳过、产物及分发状态。独立工程必须使用锁定依赖复验。遇到阻断项先处理或报告，不能把未执行项写为通过。

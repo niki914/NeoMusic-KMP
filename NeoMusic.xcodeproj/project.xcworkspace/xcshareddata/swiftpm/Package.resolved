@@ -22,10 +22,10 @@
     {
       "identity" : "frontam",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Fab1e2000/FrontAM.git",
+      "location" : "https://github.com/niki914/FrontAM.git",
       "state" : {
-        "revision" : "9cf29497184b4833beeaa1f34d0dcf07f466c27d",
-        "version" : "0.5.1"
+        "revision" : "88a2a56e30ab638e46da18a21942b13153555438",
+        "version" : "0.5.2"
       }
     },
     {

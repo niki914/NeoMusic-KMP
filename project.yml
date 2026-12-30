@@ -13,8 +13,8 @@ settings:
     SWIFT_VERSION: "6.0"
 packages:
   FrontAM:
-    url: https://github.com/Fab1e2000/FrontAM.git
-    from: "0.5.1"
+    url: https://github.com/niki914/FrontAM.git
+    from: "0.5.2"
   FFmpegAudio:
     path: Packages/FFmpegAudio
   AudioTags:
