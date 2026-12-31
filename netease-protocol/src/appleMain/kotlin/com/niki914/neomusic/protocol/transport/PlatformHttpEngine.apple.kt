@@ -32,6 +32,8 @@ import platform.Foundation.timeIntervalSince1970
 actual fun createNeteaseHttpEngine(): HttpClientEngine =
     createNeteaseHttpEngine(configuration = null)
 
+actual fun createRawHttpEngine(): HttpClientEngine = createRawDarwinHttpEngine(configuration = null)
+
 fun createNeteaseHttpEngine(configuration: NSURLSessionConfiguration?): HttpClientEngine =
     Darwin.create {
         val sessionDelegate = KtorNSURLSessionDelegate()

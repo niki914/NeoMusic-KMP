@@ -350,8 +350,8 @@ P0 — workers report needed additions instead of editing them.
 |---|---|---|
 | 1A–1D KMP core + iOS rebind | Done (verified; see git history / `UPSTREAM_SYNC.md`) | — |
 | P0 Contracts & scaffold | Done (verified) | `.tmp/cirro-android/P0-SPEC.md` |
-| P1 QR + Android runtime | **Next** | `.tmp/cirro-android/P1-SPEC.md` (pending) |
-| P2 UI vendoring (2 PRs) | Pending | `.tmp/cirro-android/P2-SPEC.md` (pending) |
+| P1 QR + Android runtime | Done (verified) | `.tmp/cirro-android/P1-SPEC.md` |
+| P2 UI vendoring (2 PRs) | **Next** | `.tmp/cirro-android/P2-SPEC.md` (pending) |
 | P3 Playback engine | Pending | `.tmp/cirro-android/P3-SPEC.md` (pending) |
 | P4 Player UI + lyrics | Pending | `.tmp/cirro-android/P4-SPEC.md` (pending) |
 | P5 Home + Search | Pending | `.tmp/cirro-android/P5-SPEC.md` (pending) |

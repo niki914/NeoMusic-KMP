@@ -33,3 +33,50 @@ fun extractAuthCredential(
 
 private fun normalizeCookieDomain(domain: String): String =
     domain.trim { it == '.' }.lowercase()
+
+fun parseSetCookieHeaders(
+    headers: List<String>,
+    defaultDomain: String,
+    nowMs: Long = currentTimeMillis(),
+): List<RawHttpCookie> = headers.mapNotNull { header ->
+    val parts = header.split(';')
+    val first = parts.firstOrNull()?.trim() ?: return@mapNotNull null
+    val eq = first.indexOf('=').takeIf { it > 0 } ?: return@mapNotNull null
+    val name = first.substring(0, eq).trim()
+    if (name.isEmpty()) return@mapNotNull null
+    val value = first.substring(eq + 1).trim()
+    var domain = defaultDomain
+    var path = "/"
+    var maxAgeSec: Long? = null
+    var expiresMs: Long? = null
+    for (i in 1 until parts.size) {
+        val attr = parts[i].trim()
+        if (attr.isEmpty()) continue
+        val aeq = attr.indexOf('=')
+        val k = (if (aeq >= 0) attr.substring(0, aeq) else attr).trim().lowercase()
+        val v = if (aeq >= 0) attr.substring(aeq + 1).trim() else ""
+        when (k) {
+            "domain" -> if (v.isNotEmpty()) domain = v
+            "path" -> if (v.startsWith("/")) path = v
+            "max-age" -> maxAgeSec = v.toLongOrNull()
+            "expires" -> expiresMs = parseHttpDateMillis(v)
+        }
+    }
+    val expires = maxAgeSec?.let { if (it <= 0L) nowMs - 1L else nowMs + it * 1000L } ?: expiresMs
+    RawHttpCookie(name, value, domain, path, expires)
+}
+
+fun parseCookieString(cookieString: String, defaultDomain: String): List<RawHttpCookie> =
+    cookieString.split(';').mapNotNull { part ->
+        val trimmed = part.trim()
+        if (trimmed.isEmpty()) return@mapNotNull null
+        val eq = trimmed.indexOf('=')
+        if (eq <= 0) return@mapNotNull null
+        val name = trimmed.substring(0, eq).trim()
+        if (name.isEmpty() || name.lowercase() in COOKIE_ATTRIBUTE_NAMES) return@mapNotNull null
+        RawHttpCookie(name, trimmed.substring(eq + 1).trim(), defaultDomain)
+    }
+
+private val COOKIE_ATTRIBUTE_NAMES = setOf(
+    "domain", "path", "expires", "max-age", "httponly", "secure", "samesite",
+)

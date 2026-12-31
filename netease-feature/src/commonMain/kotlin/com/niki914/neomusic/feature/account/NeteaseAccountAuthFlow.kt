@@ -15,6 +15,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal suspend fun NeteaseAccountStore.executeCompleteLogin(credential: AuthCredential) {
+    // WHY: External login supersedes an active QR poll; the QR flow sets qrCompletingSessionId to opt out.
+    if (qrCompletingSessionId == null) cancelQrLogin()
     logoutJob?.await()
     if (!currentCoroutineContext().isActive) throw CancellationException()
     val id = uuidGenerator.nextUuid()
@@ -153,6 +155,7 @@ internal suspend fun NeteaseAccountStore.executeCompleteLogin(credential: AuthCr
 }
 
 internal suspend fun NeteaseAccountStore.executeLogout() {
+    cancelQrLogin()
     logoutJob?.let { active ->
         active.await()
         return

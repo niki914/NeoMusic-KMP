@@ -1,7 +1,9 @@
+// githooks:ignore-file file-token-limit
 package com.niki914.neomusic.feature.account
 
 import com.niki914.neomusic.domain.gateway.AccountGateway
 import com.niki914.neomusic.domain.gateway.CredentialStore
+import com.niki914.neomusic.domain.gateway.QrLoginGateway
 import com.niki914.neomusic.domain.model.AccountValidationState
 import com.niki914.neomusic.domain.model.AuthCredential
 import com.niki914.neomusic.domain.model.DomainError
@@ -20,6 +22,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,6 +40,8 @@ class NeteaseAccountStore(
     private val startupAvatarPort: StartupAvatarPort? = null,
     initialStartupAvatar: AccountAvatarSnapshot? = null,
     internal val uuidGenerator: UuidGenerator = RandomUuidGenerator,
+    internal val qrLoginGateway: QrLoginGateway? = accountGateway as? QrLoginGateway,
+    internal val qrDelayMillis: suspend (Long) -> Unit = { delay(it) },
 ) : MviStore<AccountIntent, AccountState, AccountEffect>(
     initialState = AccountState(
         avatarBytes = initialStartupAvatar?.imageBytes,
@@ -78,6 +83,11 @@ class NeteaseAccountStore(
     internal var logoutId: String? = null
     internal var logoutJob: Deferred<Unit>? = null
 
+    internal var qrLoginState: QrLoginState = QrLoginState()
+    internal var qrPollJob: Job? = null
+    internal var qrSessionId: String? = null
+    internal var qrCompletingSessionId: String? = null
+
     val sessionOwnerId: Long?
         get() = session?.profile?.userId
 
@@ -101,6 +111,10 @@ class NeteaseAccountStore(
     }
 
     override fun close() {
+        qrPollJob?.cancel()
+        qrPollJob = null
+        qrSessionId = null
+        qrCompletingSessionId = null
         supervisorJob.cancel()
         super.close()
     }
@@ -121,6 +135,10 @@ class NeteaseAccountStore(
                 } catch (_: Throwable) { // githooks:ignore bare-catch failure emitted as AccountEffect.LoginFailed
                 }
             }
+            AccountIntent.StartQrLogin -> startQrLogin()
+            AccountIntent.RefreshQrLogin -> refreshQrLogin()
+            AccountIntent.RetryQrLogin -> retryQrLogin()
+            AccountIntent.CancelQrLogin -> cancelQrLogin()
             AccountIntent.Logout -> storeScope.launch {
                 try {
                     logout()
@@ -228,6 +246,14 @@ class NeteaseAccountStore(
     suspend fun logout() {
         executeLogout()
     }
+
+    fun startQrLogin() = executeStartQrLogin()
+
+    fun refreshQrLogin() = executeRefreshQrLogin()
+
+    fun retryQrLogin() = executeRetryQrLogin()
+
+    fun cancelQrLogin() = executeCancelQrLogin()
 
     private fun canRestorePublicHome(): Boolean =
         session == null &&
@@ -475,6 +501,7 @@ class NeteaseAccountStore(
             isLoggingOut = isLoggingOut,
             hasRestored = hasRestored,
             restoredPlaybackIdentity = computeRestoredPlaybackIdentity(),
+            qrLogin = qrLoginState,
         )
         updateState { snapshot }
     }
