@@ -1,4 +1,5 @@
 import FrontAMNavigation
+import FrontAMPages
 import FrontAMPlayer
 import SwiftUI
 import UIKit
@@ -8,7 +9,7 @@ extension AppContainer {
     func playerActions(navigate: @escaping (LibraryRoute, LibraryNavigationPreview?) -> Void,
                        openAudioQualitySettings: (() -> Void)?) -> PlayerActions {
         let openRoute: (LibraryRoute) -> Void = { navigate($0, nil) }
-        return PlayerActions(
+        let actions = PlayerActions(
             isFavorite: { id in self.playerNavigationSong(id: id).map(self.resolvingFavorite)?.isFavorite == true },
             toggleFavorite: { id in
                 guard let song = self.playerNavigationSong(id: id) else {
@@ -60,41 +61,133 @@ extension AppContainer {
                 guard let song = self.visibleLibrarySong(id: id) else { return false }
                 return !self.favoriteRequiresAccount(song)
             }, audioQuality: { id in
-                guard self.player.hasCurrent, self.player.current.id == id else { return nil }
+                guard self.player.hasCurrent else { return nil }
+                if self.player.current.id != id {
+                    guard let destination = self.player.activeAutoMixDestination,
+                          self.player.occurrences[destination.index].song.id == id else { return nil }
+                    let song = self.player.occurrences[destination.index].song
+                    let prepared = self.player.preparedResourceMetadata
+                    let downloadedPath = self.songLibrary.downloadedFileID?(id)
+                    let isDownloaded = prepared?.isDownloaded == true || downloadedPath != nil
+                    if isDownloaded || !song.isOnline {
+                        let quality = prepared?.quality.flatMap(NeteaseMusicQuality.init(rawValue:))
+                        if let quality, !quality.isLosslessOrHigher {
+                            return nil
+                        }
+                        let fileURL: URL? = if let preparedURL = prepared?.url, preparedURL.isFileURL {
+                            preparedURL
+                        } else if let downloadedPath {
+                            self.runtime.root.appending(path: downloadedPath)
+                        } else if !song.isOnline {
+                            self.runtime.root.appending(path: id)
+                        } else {
+                            nil
+                        }
+                        let spec = fileURL.flatMap(AudioFileQualitySpec.inspect(url:))
+                        let fallbackFormat: String? = spec == nil ? fileURL.flatMap(AudioFileQualitySpec.losslessFormatName(for:)) : nil
+                        if isDownloaded {
+                            let kind: PlayerAudioQuality.Kind
+                            if let spec {
+                                kind = spec.qualityKind
+                            } else if let quality {
+                                kind = quality == .hiRes ? .hiRes : .lossless
+                            } else if fallbackFormat != nil {
+                                kind = .lossless
+                            } else {
+                                return nil
+                            }
+                            return PlayerAudioQuality.losslessBadge(
+                                kind: kind,
+                                spec: spec,
+                                fallbackFormat: fallbackFormat,
+                                allowsSettings: true
+                            )
+                        }
+                        guard spec != nil || fallbackFormat != nil else { return nil }
+                        return PlayerAudioQuality.losslessBadge(
+                            kind: spec?.qualityKind ?? .lossless,
+                            spec: spec,
+                            fallbackFormat: fallbackFormat,
+                            allowsSettings: false
+                        )
+                    }
+                    guard let value = prepared?.quality,
+                          let quality = NeteaseMusicQuality(rawValue: value),
+                          quality.isLosslessOrHigher else { return nil }
+                    let spec = prepared.flatMap { $0.url.isFileURL ? AudioFileQualitySpec.inspect(url: $0.url) : nil }
+                    let fallbackFormat: String? = prepared.flatMap {
+                        AudioFileQualitySpec.losslessFormatName(for: $0.url)
+                    }
+                    return PlayerAudioQuality.losslessBadge(
+                        kind: spec?.qualityKind ?? (quality == .hiRes ? .hiRes : .lossless),
+                        spec: spec,
+                        fallbackFormat: fallbackFormat,
+                        allowsSettings: true
+                    )
+                }
                 let downloadedPath = self.songLibrary.downloadedFileID?(id)
                 let isDownloaded = self.player.displaysDownloadedQuality(fileExists: downloadedPath != nil)
                 if isDownloaded || !self.player.current.isOnline {
+                    let quality = self.player.actualQuality.flatMap(NeteaseMusicQuality.init(rawValue:))
+                    if let quality, !quality.isLosslessOrHigher {
+                        return nil
+                    }
                     let fileURL: URL? = if self.player.isPlayingDownloadedResource, let loadedURL = self.player.loadedAudioFileURL {
                         loadedURL
                     } else if let downloadedPath {
                         self.runtime.root.appending(path: downloadedPath)
                     } else if !self.player.current.isOnline {
-                        self.runtime.root.appending(path: id)
+                        self.player.loadedAudioFileURL ?? self.runtime.root.appending(path: id)
                     } else {
                         nil
                     }
-                    let qualityTitle = self.player.actualQuality.flatMap { NeteaseMusicQuality(rawValue: $0)?.title }
-                    let detail = isDownloaded ? (qualityTitle.map { "已下载 · \($0)" } ?? "已下载") : nil
-                    if let fileURL, let localQuality = PlayerAudioQuality.localFile(fileURL, detail: detail, allowsSettings: isDownloaded) {
-                        return localQuality
-                    }
+                    let isLoadedFile = fileURL != nil && fileURL == self.player.loadedAudioFileURL
+                    let spec = isLoadedFile ? self.player.loadedAudioFileSpec : nil
+                    let fallbackFormat: String? = isLoadedFile
+                        ? nil
+                        : fileURL.flatMap(AudioFileQualitySpec.losslessFormatName(for:))
                     if isDownloaded {
-                        return PlayerAudioQuality(title: qualityTitle ?? "已下载",
-                                                  detail: qualityTitle != nil ? "已下载" : nil,
-                                                  kind: .localFile,
-                                                  allowsSettings: true)
+                        if isLoadedFile, spec == nil {
+                            return nil
+                        }
+                        let kind: PlayerAudioQuality.Kind
+                        if let spec {
+                            kind = spec.qualityKind
+                        } else if let quality {
+                            kind = quality == .hiRes ? .hiRes : .lossless
+                        } else if fallbackFormat != nil {
+                            kind = .lossless
+                        } else {
+                            return nil
+                        }
+                        return PlayerAudioQuality.losslessBadge(
+                            kind: kind,
+                            spec: spec,
+                            fallbackFormat: fallbackFormat,
+                            allowsSettings: true
+                        )
                     }
-                    return nil
+                    guard spec != nil || fallbackFormat != nil else { return nil }
+                    return PlayerAudioQuality.losslessBadge(
+                        kind: spec?.qualityKind ?? .lossless,
+                        spec: spec,
+                        fallbackFormat: fallbackFormat,
+                        allowsSettings: false
+                    )
                 }
                 guard let value = self.player.actualQuality,
-                      let quality = NeteaseMusicQuality(rawValue: value) else { return nil }
-                let kind: PlayerAudioQuality.Kind = switch quality {
-                    case .standard: .standard
-                    case .high: .high
-                    case .lossless: .lossless
-                    case .hiRes: .hiRes
+                      let quality = NeteaseMusicQuality(rawValue: value),
+                      quality.isLosslessOrHigher else { return nil }
+                if self.player.loadedAudioFileURL != nil, self.player.loadedAudioFileSpec == nil {
+                    return nil
                 }
-                return PlayerAudioQuality(title: quality.title, kind: kind)
+                let spec = self.player.loadedAudioFileSpec
+                return PlayerAudioQuality.losslessBadge(
+                    kind: spec?.qualityKind ?? (quality == .hiRes ? .hiRes : .lossless),
+                    spec: spec,
+                    fallbackFormat: self.player.loadedResourceFormatName,
+                    allowsSettings: true
+                )
             }, openAudioQualitySettings: openAudioQualitySettings, playSimilar: { track in
                 guard let song = self.playerSimilarSong(id: track.id) else { return }
                 self.playSimilarSongs?(song)
@@ -102,6 +195,31 @@ extension AppContainer {
                 guard let song = self.playerSimilarSong(id: track.id) else { return false }
                 return self.supportsSimilarSongs?(song) == true
             })
+        actions.singAlong.isAvailable = { track in
+            self.player.isSingAlongAvailable(for: track.id)
+        }
+        actions.singAlong.onChange = { track, state in
+            self.player.applySingAlongInteraction(
+                trackID: track.id,
+                isEnabled: state.isEnabled,
+                vocalLevel: state.vocalLevel
+            )
+        }
+        self.player.onSingAlongUISync = { [weak singAlong = actions.singAlong] enabled, level in
+            singAlong?.syncState(isEnabled: enabled, vocalLevel: level)
+        }
+        self.player.onSingAlongAvailabilityChanged = { [weak singAlong = actions.singAlong] in
+            singAlong?.notifyAvailabilityChanged()
+        }
+        self.player.onSingAlongFailureToast = { [weak toasts = self.toasts] message in
+            toasts?.show(.error(message))
+        }
+        actions.singAlong.syncState(
+            isEnabled: self.player.isSingAlongEnabled,
+            vocalLevel: self.player.singAlongVocalLevel
+        )
+        self.player.probeCurrentTrackSingAlongAvailabilityIfNeeded()
+        return actions
     }
 
     private func playerSimilarSong(id: String) -> LibrarySongItem? {
@@ -126,6 +244,9 @@ extension AppContainer {
         case .album(let id):
             guard let detail = albumDetail(id) else { return nil }
             return .init(kind: .localAlbum, id: id, ownerID: nil, title: detail.title)
+        case .libraryArtistAlbum(let artist, let album):
+            guard let detail = libraryArtistAlbum(artist, albumID: album) else { return nil }
+            return .init(kind: .localAlbum, id: album, ownerID: nil, title: detail.title)
         case .playlist(let id), .downloadedPlaylist(let id):
             guard let item = playlistLibrary.playlist(id) else { return nil }
             if item.isSystem { return .init(kind: .favorites, id: id, ownerID: playbackAccountID, title: item.title) }
@@ -217,13 +338,16 @@ extension AppContainer {
             toggleFavorite: { route in
                 if self.catalog.handles(route) { self.catalog.actions.toggleFavorite(route); return }
                 switch route {
-                case .playlist(let id):
-                    self.playlistLibrary.toggleFavorite(id)
-                case .album(let id): self.favoriteAlbums.toggle(id)
                 case .artist(let id): self.favoriteArtists.toggle(id)
                 case .libraryArtist(let id): self.toggleLibraryArtistFavorite(id)
                 default: break
                 }
+            },
+            addToLibrary: { route in
+                if self.catalog.handles(route) { self.catalog.actions.addToLibrary(route) }
+            },
+            canAddToLibrary: { route in
+                self.catalog.handles(route) ? self.catalog.actions.canAddToLibrary(route) : false
             },
             usesHostDeletionConfirmation: { route in
                 guard case .playlist(let id) = route else { return false }
@@ -255,7 +379,7 @@ extension AppContainer {
                 return true
             },
             canDelete: { route in
-                if self.catalog.handles(route) { return false }
+                if self.catalog.handles(route) { return self.catalog.actions.canDelete(route) }
                 return switch route {
                 case .playlist(let id): self.playlistLibrary.playlist(id)?.isAccountEditable == true || self.playlistLibrary.canDelete(id) || self.playlistLibrary.canUnsubscribe(id) || self.playlistLibrary.canDeleteDownloaded(id)
                 case .album: true
@@ -292,6 +416,7 @@ extension AppContainer {
                 self.playlistLibrary.pendingDeletion = self.playlistLibrary.playlists.first { $0.id == id }
             },
             delete: { route in
+                if self.catalog.handles(route) { self.catalog.actions.delete(route); return }
                 switch route {
                 case .playlist(let id):
                     if !self.playlistLibrary.canUnsubscribe(id) { LibraryHaptics.mediumImpact() }
@@ -416,7 +541,14 @@ extension AppContainer {
            referencePlayer: referencePlayer, referenceLibrary: referenceLibrary, makePlayerActions: playerActions,
            isInitialContentReady: showRestoredTrack, libraryRuntime: runtime, libraryPath: launchPath,
            isPlayerPresented: ["nowplaying", "paused", "queue"].contains(launchPage),
-           playlistEditorSongs: { self.allSongs })
+           playlistEditorSongs: { self.allSongs },
+           artistsSplit: { bridge in
+               let state = ArtistsSplitSelectionModel()
+               return (
+                   primary: AnyView(LocalArtistsSplitPrimary(container: self, state: state, navigation: bridge)),
+                   secondary: AnyView(LocalArtistsSplitSecondary(container: self, state: state))
+               )
+           })
         .environment(\.frontAMPlaylistEditorInitialText, playlistEditorInitialText)
         .environment(\.libraryDownloads, downloads)
         .environment(\.collectionMenuActions, menuActions)
@@ -474,10 +606,10 @@ extension AppContainer {
                 .libraryRootLargeTitle()
                 .environment(\.collectionMenuActions, downloadedMenuActions)
         case .downloadedCategory(.songs):
-            SongsListView(songs: downloadedSongs, playAll: playSongs)
+            SongsListView(songs: downloadedSongs, downloadedOnly: true, playAll: playSongs)
                 .environment(\.songMenuActions, songActions(for: route))
         case .downloadedCategory(.albums):
-            AlbumsGridView(albums: downloadedAlbumRows, playAll: { ids, shuffled in
+            AlbumsGridView(albums: downloadedAlbumRows, downloadedOnly: true, playAll: { ids, shuffled in
                 let tracks = self.downloadedAlbumSongs(ids)
                 self.player.requestPlay(tracks, from: "专辑", shuffled: shuffled)
             })
@@ -513,7 +645,7 @@ extension AppContainer {
                     .environment(\.collectionMenuActions, downloadedMenuActions)
             } else { ContentUnavailableView("艺人已不可用", systemImage: "music.microphone") }
         case .downloadedCategory(.downloaded): EmptyView()
-        case .category(.songs): SongsListView(songs: songs, playAll: playSongs)
+        case .category(.songs): SongsListView(songs: librarySongs, playAll: playSongs)
         case .category(.albums): AlbumsGridView(albums: albums.map(withPinState), playAll: playAlbums)
         case .category(.artists): ArtistsListView(artists: libraryArtists)
         case .category(.playlists): PlaylistsListView(library: playlistLibrary)
@@ -619,6 +751,34 @@ struct LocalLibraryHome: View {
     }
 }
 
+private struct LocalArtistsSplitPrimary: View {
+    var container: AppContainer
+    let state: ArtistsSplitSelectionModel
+    weak var navigation: LibraryDetailNavigation?
+
+    var body: some View {
+        ArtistsPrimaryListView(artists: container.libraryArtists, state: state) { _ in
+            navigation?.popSecondaryToRoot(animated: false)
+        }
+    }
+}
+
+private struct LocalArtistsSplitSecondary: View {
+    var container: AppContainer
+    let state: ArtistsSplitSelectionModel
+
+    var body: some View {
+        ArtistsSecondaryDetailView(
+            artists: container.libraryArtists,
+            state: state,
+            beginPlayArtist: { artist, shuffled in
+                container.playLibraryArtist(artist.id, shuffled: shuffled)
+            },
+            isCatalogAlbum: { CatalogRouteIdentity.parseAlbumID($0) != nil }
+        )
+    }
+}
+
 private struct LocalDestination: View {
     var container: AppContainer = .shared
     let route: LibraryRoute
@@ -626,7 +786,7 @@ private struct LocalDestination: View {
 
     @ViewBuilder var body: some View {
         switch route {
-        case .album, .playlist, .downloadedAlbum, .downloadedPlaylist, .downloadedArtist:
+        case .album, .playlist, .downloadedAlbum, .downloadedPlaylist, .downloadedArtist, .libraryArtistAlbum:
             container.destination(route)
                 .environment(\.songMenuActions, container.songActions(for: route))
                 #if DEBUG

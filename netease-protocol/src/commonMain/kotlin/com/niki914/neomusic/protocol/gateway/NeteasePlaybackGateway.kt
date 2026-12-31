@@ -69,7 +69,11 @@ class NeteasePlaybackGateway(
             if (item["freeTrialInfo"].isPresentNonNull()) continue
             val url = NeteaseUrlNormalizer.httpsUrl(item.str("url")) ?: continue
             val checksum = item.str("md5")?.lowercase()?.takeIf(::isValidMd5Hex)
-            val resolvedQuality = qualityFromWire(item.str("level")) ?: candidate
+            val resolvedQuality = AudioQuality.resolveServerLevel(
+                rawLevel = item.str("level"),
+                fileExtension = item.str("type"),
+                requested = candidate,
+            )
             val expiSeconds = maxOf(0.0, (item.double("expi") ?: DEFAULT_EXPI_SECONDS) - EXPIRY_MARGIN_SECONDS)
             val expiresAtMs = clockMillis() + (expiSeconds * 1_000.0).toLong()
             val byteCount = item.long("size")?.takeIf { it > 0L }
@@ -83,6 +87,57 @@ class NeteasePlaybackGateway(
             )
         }
         throw DomainError.Unavailable()
+    }
+
+    override suspend fun accompanimentStream(
+        id: Long,
+        quality: AudioQuality,
+        credential: AuthCredential,
+    ): PlaybackStream? {
+        val response = client.eapiRaw(
+            path = "/api/song/enhance/player/url/v1",
+            fields = mapOf(
+                "ids" to JsonPrimitive("[$id]"),
+                "level" to JsonPrimitive(quality.wireValue),
+                "encodeType" to JsonPrimitive("flac"),
+                "accompany" to JsonPrimitive("1"),
+            ),
+            credential = credential,
+            profile = EapiProfile.PLAYBACK,
+            retryTls = true,
+        )
+        val data = response.arr("data") ?: return null
+        val item = data.firstNotNullOfOrNull { element ->
+            (element as? JsonObject)?.takeIf { it.long("id") == id }
+        } ?: return null
+        val accompanyPrimitive = item["accompany"] as? JsonPrimitive
+        val isAccompany = when {
+            accompanyPrimitive == null -> false
+            accompanyPrimitive.content.equals("true", ignoreCase = true) -> true
+            accompanyPrimitive.content == "1" -> true
+            else -> false
+        }
+        if (!isAccompany) return null
+        if (item["freeTrialInfo"].isPresentNonNull()) return null
+        val url = NeteaseUrlNormalizer.httpsUrl(item.str("url")) ?: return null
+        val checksum = item.str("md5")?.lowercase()?.takeIf(::isValidMd5Hex)
+        val resolvedQuality = AudioQuality.resolveServerLevel(
+            rawLevel = item.str("level"),
+            fileExtension = item.str("type"),
+            requested = quality,
+        )
+        val expiSeconds = maxOf(0.0, (item.double("expi") ?: DEFAULT_EXPI_SECONDS) - EXPIRY_MARGIN_SECONDS)
+        val expiresAtMs = clockMillis() + (expiSeconds * 1_000.0).toLong()
+        val byteCount = item.long("size")?.takeIf { it > 0L }
+        return PlaybackStream(
+            url = url,
+            expiresAtMs = expiresAtMs,
+            quality = resolvedQuality,
+            fileExtension = item.str("type"),
+            byteCount = byteCount,
+            checksum = checksum,
+            isAccompaniment = true,
+        )
     }
 
     override suspend fun downloadSource(
@@ -110,7 +165,11 @@ class NeteasePlaybackGateway(
             if (NeteaseUrlNormalizer.hasAuthorityCredentials(url)) continue
             val type = item.str("type")?.lowercase() ?: continue
             if (type !in ALLOWED_DOWNLOAD_TYPES) continue
-            val resolvedQuality = qualityFromWire(item.str("level")) ?: candidate
+            val resolvedQuality = AudioQuality.resolveServerLevel(
+                rawLevel = item.str("level"),
+                fileExtension = type,
+                requested = candidate,
+            )
             val size = item.long("size")?.takeIf { it > 0L }
             return DownloadSource(url = url, type = type, quality = resolvedQuality, size = size)
         }
@@ -304,9 +363,6 @@ class NeteasePlaybackGateway(
         }
         return result
     }
-
-    private fun qualityFromWire(raw: String?): AudioQuality? =
-        if (raw == null) null else AudioQuality.entries.firstOrNull { it.wireValue == raw }
 
     private fun isValidMd5Hex(value: String): Boolean =
         value.length == 32 && value.all { ch -> ch in '0'..'9' || ch in 'a'..'f' }

@@ -1,8 +1,8 @@
 # Upstream Sync Record
 
 - **Upstream Remote**: `https://github.com/Fab1e2000/NeoMusic.git`
-- **Last Synced Commit**: `c5a6147` (`c5a6147eb18edade700bfae7effd1d4881b23157`)
-- **Commit Summary**: `更新 README 项目主页，加入动态导航、界面轮播与逐字歌词演示` (2026-12-26)
+- **Last Synced Commit**: `ea14626` (`ea14626`) — `v0.4.1`
+- **Commit Summary**: `更新 SideStore 软件源到 v0.4.1。` (synced with `niki914/FrontAM` `0.5.2`)
 
 ## Git Topology Rules
 

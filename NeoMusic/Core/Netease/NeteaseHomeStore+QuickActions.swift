@@ -164,6 +164,11 @@ extension NeteaseHomeStore {
         return KMPBridge.optionalDate(epochMillis: kmpStore.dailyArtworkExpiresAtEpochMillis)
     }
 
+    var canRequestAutoplay: Bool {
+        _ = userID
+        return kmpStore.canRequestAutoplay
+    }
+
     var canRequestHeartRecommendations: Bool {
         _ = userID
         _ = likedPlaylistID
@@ -247,6 +252,25 @@ extension NeteaseHomeStore {
             let tracks = try await kmpStore.performSimilarSongStation(
                 cardId: cardID,
                 trackIds: songIDs.map(KotlinLong.init(longLong:))
+            )
+            applyState(kmpStore.state.value)
+            return tracks.map(NeteaseMusicSong.init(kmp:))
+        } catch {
+            applyState(kmpStore.state.value)
+            throw KMPBridge.mapMusicError(error)
+        }
+    }
+
+    func autoplaySimilarSongs(
+        sourceType: NeteaseSimilarRoamingSourceType,
+        sourceIDs: [Int64],
+        excluding: Set<Int64>
+    ) async throws -> [NeteaseMusicSong] {
+        do {
+            let tracks = try await kmpStore.autoplaySimilarTracks(
+                sourceType: sourceType.toKmp(),
+                sourceIds: sourceIDs.map(KotlinLong.init(longLong:)),
+                excluding: Set(excluding.map(KotlinLong.init(longLong:)))
             )
             applyState(kmpStore.state.value)
             return tracks.map(NeteaseMusicSong.init(kmp:))

@@ -1,3 +1,4 @@
+// githooks:ignore-file file-token-limit
 package com.niki914.neomusic.feature.home
 
 import com.niki914.neomusic.domain.gateway.CatalogGateway
@@ -139,6 +140,7 @@ class NeteaseHomeStore(
     }
 
     fun currentScope(): String = currentState.userId?.toString() ?: PUBLIC_SCOPE
+    val canRequestAutoplay: Boolean get() = currentState.userId != null && credential != null
     val canRequestHeartRecommendations: Boolean get() = quickActions.canRequestHeartRecommendations
     val fallbackSimilarSeedTrack: Track? get() = quickActions.fallbackSimilarSeedTrack
     val cachedTracks: List<Track> get() = if (currentState.userId == null) emptyList() else trackCatalog
@@ -174,6 +176,7 @@ class NeteaseHomeStore(
             val pending = SessionTaskBag()
             artworkLoader.takePending(pending)
             persistence.takePending(pending)
+            content.clear()
             refreshCoordinator.clear()
             queueArtworkTasks.clear()
             quickActions.clear()
@@ -251,6 +254,15 @@ class NeteaseHomeStore(
 
     override suspend fun refreshAfterLogin() = refresh(force = true)
     @Throws(Exception::class)
+    suspend fun refreshMissingDailyOnForeground() {
+        val activeCredential = credential ?: return
+        if (!currentState.restored) return
+        val hasTodayDaily = currentState.currentDailySnapshot(content.today())?.tracks?.isNotEmpty() == true
+        if (hasTodayDaily || refreshCoordinator.hasActiveRefresh || content.hasActiveDailyRefresh) return
+        content.refreshDaily(activeCredential, sessionScope.revision)
+    }
+
+    @Throws(Exception::class)
     suspend fun refresh(force: Boolean = true) = refreshCoordinator.refresh(force)
     @Throws(Exception::class)
     suspend fun retry(source: HomeRetrySource) = refreshCoordinator.retry(source)
@@ -324,6 +336,13 @@ class NeteaseHomeStore(
     @Throws(Exception::class)
     suspend fun nextRoamingTracks(): List<Track> = roaming.nextRoamingTracks()
     fun consumeRoamingBatch(id: String) = roaming.consumeRoamingBatch(id)
+
+    @Throws(Exception::class)
+    suspend fun autoplaySimilarTracks(
+        sourceType: SimilarRoamingSourceType,
+        sourceIds: List<Long>,
+        excluding: Set<Long> = emptySet(),
+    ): List<Track> = roaming.autoplaySimilarTracks(sourceType, sourceIds, excluding)
 
     @Throws(Exception::class)
     suspend fun nextSimilarRoamingTracks(

@@ -166,6 +166,22 @@ internal class HomeRoamingController(
         return HomeRoamingHelpers.deduplicateValidTracks(tracks)
     }
 
+    suspend fun autoplaySimilarTracks(
+        sourceType: SimilarRoamingSourceType,
+        sourceIds: List<Long>,
+        excluding: Set<Long> = emptySet(),
+    ): List<Track> {
+        val activeCredential = credentialProvider() ?: throw DomainError.AuthenticationRequired
+        val ids = HomeRoamingHelpers.uniqueValidIds(sourceIds).take(PARENT_BATCH_SIZE)
+        if (ids.isEmpty()) return emptyList()
+        val tracks = nextSimilarRoamingTracks(sourceType = sourceType, sourceIds = ids, excluding = excluding)
+        if (tracks.isNotEmpty()) return tracks
+        val radio = continuationBatch(signedIn = true) {
+            catalogGateway.similarRoamingFm(sourceType = sourceType, sourceIds = ids, credential = activeCredential)
+        }
+        return radio.filterNot { it.id in excluding }
+    }
+
     suspend fun nextSimilarRoamingTracks(
         sourceType: SimilarRoamingSourceType,
         sourceIds: List<Long>,

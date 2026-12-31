@@ -70,6 +70,8 @@ import Observation
                   case .album(let id) = CatalogRouteIdentity(key),
                   let detail = detailStates["album:\(id)"]?.album else { return nil }
             return LibraryShelfItem(id: key, title: detail.title, subtitle: detail.subtitle, artwork: detail.artwork,
+                                    isInLibrary: subscribedAlbumIDs.contains(id),
+                                    isPinned: container.pinnedAlbums.ids.contains(key),
                                     sourceOwnerID: owner.map(String.init), albumBackdrop: detail.albumBackdrop)
         }
         container.catalog.actions = collectionActions
@@ -377,7 +379,8 @@ import Observation
         let albumRouteID = CatalogRouteIdentity.albumID(value.id)
         let addedOrder = LibraryRecentAdditions.addedOrder(for: store?.albumAddedDate(value.id))
         return .init(id: albumRouteID, title: value.title, subtitle: value.artist, artwork: cover,
-                     route: .album(albumRouteID), isFavorite: subscribedAlbumIDs.contains(value.id),
+                     route: .album(albumRouteID), isInLibrary: subscribedAlbumIDs.contains(value.id),
+                     isPinned: container.pinnedAlbums.ids.contains(albumRouteID),
                      addedOrder: addedOrder, year: value.releaseYear, sourceOwnerID: owner.map(String.init),
                      albumArtist: value.artist, albumBackdrop: prepared ?? retained,
                      artistReferences: (value.artists ?? []).map {
@@ -403,7 +406,33 @@ import Observation
         return normalized == "single" || normalized == "ep" || normalized == "ep/single"
     }
 
-    func artistDetail(_ id: Int64) -> ArtistDetail? { state("artist:\(id)").artist }
+    private func withLiveAlbumState(_ item: LibraryShelfItem) -> LibraryShelfItem {
+        var item = item
+        if let albumID = CatalogRouteIdentity.parseAlbumID(item.id) {
+            item.isInLibrary = subscribedAlbumIDs.contains(albumID)
+        }
+        item.isPinned = container.pinnedAlbums.ids.contains(item.id)
+        return item
+    }
+
+    func artistDetail(_ id: Int64) -> ArtistDetail? {
+        guard let detail = state("artist:\(id)").artist else { return nil }
+        return ArtistDetail(
+            name: detail.name,
+            artwork: detail.artwork,
+            isFavorite: subscribedArtistIDs.contains(id),
+            albums: detail.albums.map(withLiveAlbumState),
+            id: detail.id,
+            biography: detail.biography,
+            songs: detail.songs,
+            singles: detail.singles.map(withLiveAlbumState),
+            similar: detail.similar,
+            latest: detail.latest.map(withLiveAlbumState),
+            latestCaption: detail.latestCaption,
+            shareURL: detail.shareURL,
+            errors: detail.errors
+        )
+    }
     private func makeArtistDetail(_ id: Int64) -> ArtistDetail? {
         guard store?.userID == owner, let value = store?.details[id] else { return nil }
         let releases = store?.releases[id] ?? []
@@ -418,15 +447,27 @@ import Observation
         }
         return detail
     }
+    func albumMembershipState(_ id: Int64) -> (isInLibrary: Bool, isPinned: Bool) {
+        (subscribedAlbumIDs.contains(id), container.pinnedAlbums.ids.contains(CatalogRouteIdentity.albumID(id)))
+    }
+
     func albumDetail(_ id: Int64) -> CollectionDetail? {
-        if let detail = state("album:\(id)").album { return detail }
+        let albumRouteID = CatalogRouteIdentity.albumID(id)
+        let inLibrary = subscribedAlbumIDs.contains(id)
+        let pinned = container.pinnedAlbums.ids.contains(albumRouteID)
+        if var detail = state("album:\(id)").album {
+            detail.isInLibrary = inLibrary
+            detail.isPinned = pinned
+            return detail
+        }
         guard LibraryNetworkAccess.isOffline else { return nil }
         let tracks = container.songs.filter { $0.onlineAlbumID == id }.sorted(by: LibrarySongItem.albumOrder)
         guard let first = tracks.first else { return nil }
         return CollectionDetail(kind: .album, title: first.album, subtitle: first.albumArtist,
                                 caption: CollectionDetail.releaseYearCaption(tracks.compactMap(\.year).first),
                                 artwork: first.artwork, tint: Color(.systemBackground),
-                                albumBackdrop: first.artworkBackdrop, songs: tracks, route: .album(first.albumID),
+                                albumBackdrop: first.artworkBackdrop, isInLibrary: inLibrary, isPinned: pinned,
+                                songs: tracks, route: .album(first.albumID),
                                 albumArtistRoute: container.albumArtistRoute(tracks: tracks))
     }
     private func makeAlbumDetail(_ id: Int64) -> CollectionDetail? {
@@ -445,7 +486,8 @@ import Observation
         }
         return .init(kind: .album, title: value.album.title, subtitle: value.album.artist,
                      caption: CollectionDetail.releaseYearCaption(item.year), artwork: cover, tint: Color(.systemBackground),
-                     albumBackdrop: item.albumBackdrop, isFavorite: item.isFavorite, songs: value.songs.map(songItem),
+                     albumBackdrop: item.albumBackdrop, isInLibrary: item.isInLibrary,
+                     isPinned: container.pinnedAlbums.ids.contains(item.id), songs: value.songs.map(songItem),
                      route: .album(item.id), albumReleaseDateText: Self.albumReleaseDateText(value.album.publishTime),
                      albumArtistRoute: artistRoute)
     }
@@ -665,8 +707,12 @@ import Observation
                   !account.isLoggingOut else { return }
             do {
                 try Task.checkCancellation()
-                if route.isCatalogAlbum { try await store.setAlbumSubscribed(id: id, subscribed: subscribed) }
-                else { try await store.setArtistSubscribed(id: id, subscribed: subscribed) }
+                if route.isCatalogAlbum {
+                    try await store.setAlbumSubscribed(id: id, subscribed: subscribed)
+                    if !subscribed { container.pinnedAlbums.remove(CatalogRouteIdentity.albumID(id)) }
+                } else {
+                    try await store.setArtistSubscribed(id: id, subscribed: subscribed)
+                }
                 guard !Task.isCancelled, capturedOwner == owner, revision == store.sessionRevision else { return }
                 if !route.isCatalogAlbum { container.toasts.show(subscribed ? .favorited : .unfavorited) }
             } catch is CancellationError {
@@ -718,7 +764,26 @@ import Observation
                 else { self.container.toasts.show(.error(self.error(route) ?? "无法载入曲目")) }
             }
         }
-        actions.toggleFavorite = { [weak self] in self?.toggle($0) }
+        actions.toggleFavorite = { [weak self] route in
+            guard !route.isCatalogAlbum else { return }
+            self?.toggle(route)
+        }
+        actions.canAddToLibrary = { [weak self] route in
+            guard let self, route.isCatalogAlbum, let id = Self.number(route) else { return false }
+            return !self.subscribedAlbumIDs.contains(id)
+        }
+        actions.addToLibrary = { [weak self] route in
+            guard route.isCatalogAlbum else { return }
+            self?.setSubscribed(route, subscribed: true)
+        }
+        actions.canDelete = { [weak self] route in
+            guard let self, route.isCatalogAlbum, let id = Self.number(route) else { return false }
+            return self.subscribedAlbumIDs.contains(id)
+        }
+        actions.delete = { [weak self] route in
+            guard route.isCatalogAlbum else { return }
+            self?.setSubscribed(route, subscribed: false)
+        }
         actions.playNext = { [weak self] route in self?.enqueue(route, next: true) }
         actions.playLater = { [weak self] route in self?.enqueue(route, next: false) }
         actions.addToPlaylist = { [weak self] route in self?.enqueue(route, next: nil) }

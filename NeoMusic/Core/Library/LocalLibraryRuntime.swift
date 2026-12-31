@@ -52,6 +52,7 @@ final class LocalLibraryRuntime {
     private var refreshPending = false
     @ObservationIgnored private var initialRefreshWaiters: [UUID: AsyncStream<Void>.Continuation] = [:]
     private var pendingImports: Set<String> = []
+    @ObservationIgnored private var importCompletions: [String: () -> Void] = [:]
     private var cacheWarning: String?
     private var hasRestoredTrackCache = false
     private var hasRestoredPlaylists = false
@@ -67,7 +68,6 @@ final class LocalLibraryRuntime {
     private let songLibrary: SongLibrary
     private let playlistLibrary: PlaylistLibrary
     private let player: NowPlayingModel
-    private let favoriteAlbums: LibrarySelectionSet
     private let pinnedAlbums: LibrarySelectionSet
     private let deletedAlbums: LibrarySelectionSet
     private let defaults: UserDefaults
@@ -79,7 +79,7 @@ final class LocalLibraryRuntime {
     init(documents: URL = .documentsDirectory,
          store: URL = AppStoragePaths.library,
          songLibrary: SongLibrary, playlistLibrary: PlaylistLibrary, player: NowPlayingModel,
-         favoriteAlbums: LibrarySelectionSet, pinnedAlbums: LibrarySelectionSet,
+         pinnedAlbums: LibrarySelectionSet,
          deletedAlbums: LibrarySelectionSet, defaults: UserDefaults = .standard,
          backdropPreparer: AlbumArtworkBackdropPreparer = .shared,
          beforeCacheWrite: (@Sendable () async -> Void)? = nil,
@@ -87,7 +87,6 @@ final class LocalLibraryRuntime {
         self.songLibrary = songLibrary
         self.playlistLibrary = playlistLibrary
         self.player = player
-        self.favoriteAlbums = favoriteAlbums
         self.pinnedAlbums = pinnedAlbums
         self.deletedAlbums = deletedAlbums
         self.defaults = defaults
@@ -155,7 +154,6 @@ final class LocalLibraryRuntime {
     func completePureLocalPlaybackRestorationIfPossible(songs catalog: @autoclosure () -> [LibrarySongItem]) -> Bool {
         guard hasRestoredPlayback || player.hasCurrent, !isInitialPlaybackReady else { return false }
         let hasOnlineQueueItems = player.occurrences.contains { $0.song.isOnline }
-            || player.suspended.contains { $0.song.isOnline }
         guard !hasOnlineQueueItems else { return false }
         let songs = catalog()
         let scanFailures = failedIDs
@@ -264,25 +262,41 @@ final class LocalLibraryRuntime {
         await importPendingFiles()
     }
 
-    func importFile(_ path: String) async {
-        // Older scans still need the deletion revision. The queued import takes a new baseline.
+    func enqueueImport(_ path: String, onFinish: @escaping () -> Void) {
         pendingImports.insert(path)
-        await importPendingFiles()
+        importCompletions[path] = onFinish
+        if !isScanning { Task { await self.importPendingFiles() } }
     }
 
     private func importPendingFiles() async {
         guard !isScanning, !pendingImports.isEmpty else { return }
         isScanning = true
-        let startRevision = removalRevision
-        var shouldDrainPendingImports = false
-        let paths = pendingImports
-        pendingImports.subtract(paths)
         defer {
             isScanning = false
             if refreshPending { Task { await self.refresh() } }
-            else if shouldDrainPendingImports && !pendingImports.isEmpty { Task { await self.importPendingFiles() } }
             else { removedPathRevisions.removeAll() }
         }
+        repeat {
+            let paths = pendingImports
+            pendingImports.removeAll()
+            let completions = importCompletions
+            importCompletions.removeAll()
+            let succeeded = await importBatch(paths)
+            for (path, finish) in completions where importCompletions[path] == nil {
+                finish()
+            }
+            if !succeeded {
+                // Only a new request warrants a fresh task after cancellation or failure.
+                let needsWorker = !pendingImports.isEmpty
+                pendingImports.formUnion(paths)
+                if needsWorker && !refreshPending { Task { await self.importPendingFiles() } }
+                break
+            }
+        } while !pendingImports.isEmpty && !refreshPending
+    }
+
+    private func importBatch(_ paths: Set<String>) async -> Bool {
+        let startRevision = removalRevision
         let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath().pathComponents
         var validPaths = Set<String>()
         var invalidPathIssues: [String] = []
@@ -335,15 +349,13 @@ final class LocalLibraryRuntime {
             player.reconcileAvailability(songForID: visibleSong(id:))
             let allIssues = invalidPathIssues + result.issues
             if !allIssues.isEmpty { status = allIssues.joined(separator: "\n") }
-            shouldDrainPendingImports = true
+            return true
         } catch is CancellationError {
-            // A request registered during this batch still needs a worker.
-            shouldDrainPendingImports = !pendingImports.isEmpty
-            pendingImports.formUnion(validPaths)
+            return false
         } catch {
             AppLogger.failure(AppLogger.library, "library.import.failed", error: error)
-            pendingImports.formUnion(validPaths)
             status = "读取下载文件失败：\(error.localizedDescription)"
+            return false
         }
     }
 
@@ -463,7 +475,6 @@ final class LocalLibraryRuntime {
         append(from: songLibrary.externalSongs)
         append(from: playlistLibrary.pendingAddition?.songs ?? [])
         append(from: player.queue)
-        append(from: player.suspended.map(\.song))
         append(from: player.playbackHistory.map(\.song))
         for songs in playlistLibrary.contents.values { append(from: songs) }
         for songs in playlistLibrary.downloadedContents.values { append(from: songs) }
@@ -650,7 +661,8 @@ actor LocalLibraryTrackCache {
         let previous = saved?.url == url ? saved?.tracks : nil
         if let previous, previous == tracks,
            tracks.allSatisfy({ $0.artworkData == nil && ($0.artworkKey == nil || $0.artworkBackdrop != nil) }),
-           FileManager.default.fileExists(atPath: url.path) {
+           FileManager.default.fileExists(atPath: url.path),
+           await excludingPurgedPaths?().isEmpty != false {
             return tracks
         }
         var normalized = try await externalizeArtwork(tracks, at: url)

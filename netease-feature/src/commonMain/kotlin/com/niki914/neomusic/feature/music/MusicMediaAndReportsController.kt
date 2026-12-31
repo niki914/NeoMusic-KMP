@@ -62,8 +62,20 @@ internal class MusicMediaAndReportsController(
         return result ?: throw DomainError.AuthenticationRequired
     }
 
+    suspend fun accompanimentStream(trackId: Long): PlaybackStream? {
+        val quality = playbackQualityProvider()
+        var result: PlaybackStream? = null
+        runAuthorized { credential ->
+            result = playbackGateway.accompanimentStream(trackId, quality, credential)
+        }
+        return result
+    }
+
     suspend fun cachedStreamFilePath(ownerId: Long, trackId: Long, stream: PlaybackStream): String? =
         onlineAudioCacheStore?.cachedFilePath(ownerId, trackId, stream)
+
+    suspend fun cachedAccompanimentFilePath(ownerId: Long, trackId: Long): String? =
+        onlineAudioCacheStore?.cachedAccompanimentFilePath(ownerId, trackId)
 
     fun streamCacheConfiguration(
         ownerId: Long,
@@ -88,10 +100,7 @@ internal class MusicMediaAndReportsController(
         runAuthorized { credential ->
             val cached = persistence.loadLyrics(scope, trackId)
             currentCoroutineContext().ensureActive()
-            val hasCurrentTiming = cached != null && (
-                cached.timingVersion == RawLyrics.CURRENT_TIMING_VERSION ||
-                    (cached.timingChecked == true && cached.original.contains('<'))
-                )
+            val hasCurrentTiming = cached?.timingVersion == RawLyrics.CURRENT_TIMING_VERSION
             if (cached != null && (offline || hasCurrentTiming)) {
                 loadedLyrics = cached
                 needsSave = false

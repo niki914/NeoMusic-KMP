@@ -254,7 +254,7 @@ class NeteasePlaybackAndDownloadTest {
         }
         val source = NeteasePlaybackGateway(client).downloadSource(88001L, AudioQuality.LOSSLESS, TEST_CRED)
         assertEquals("mp3", source.type)
-        assertEquals(AudioQuality.LOSSLESS, source.quality)
+        assertEquals(AudioQuality.HIGH, source.quality)
         assertEquals(4096L, source.size)
     }
 

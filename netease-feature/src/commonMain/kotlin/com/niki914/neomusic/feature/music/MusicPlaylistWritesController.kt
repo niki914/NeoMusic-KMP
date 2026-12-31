@@ -41,6 +41,10 @@ internal class MusicPlaylistWritesController(
 ) {
     suspend fun setPlaylistSubscribed(id: Long, subscribed: Boolean) {
         val ownerId = userIdProvider() ?: throw DomainError.AuthenticationRequired
+        val existing = stateProvider().playlists.firstOrNull { it.id == id }
+        if (existing != null && (existing.creatorId == ownerId || existing.isFavorites)) {
+            return
+        }
         val revision = sessionScope.revision
         if (!writingPlaylistIds.add(id)) {
             throw PlaylistWriteFailure.Message("Playlist write already in progress")
@@ -247,11 +251,24 @@ internal class MusicPlaylistWritesController(
                 val index = current.indexOfFirst { it.id == id }
                 if (index >= 0) current.toMutableList().apply { set(index, confirmed) } else current + confirmed
             } else {
+                val ownerId = userIdProvider()
                 val index = current.indexOfFirst { it.id == id }
                 if (index >= 0) {
-                    current.toMutableList().apply { set(index, current[index].copy(isSubscribed = true)) }
+                    val item = current[index]
+                    if (item.creatorId != ownerId && !item.isFavorites) {
+                        current.toMutableList().apply { set(index, item.copy(isSubscribed = true)) }
+                    } else {
+                        current
+                    }
                 } else {
-                    details[id]?.playlist?.copy(isSubscribed = true)?.let { current + it } ?: current
+                    details[id]?.playlist?.let { cached ->
+                        val updated = if (cached.creatorId != ownerId && !cached.isFavorites) {
+                            cached.copy(isSubscribed = true)
+                        } else {
+                            cached
+                        }
+                        current + updated
+                    } ?: current
                 }
             }
         } else {

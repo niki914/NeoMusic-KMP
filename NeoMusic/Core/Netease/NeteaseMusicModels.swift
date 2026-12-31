@@ -260,12 +260,24 @@ enum NeteaseMusicQuality: String, Codable, CaseIterable, Sendable {
         case .standard: "标准"
         case .high: "高品质"
         case .lossless: "无损"
-        case .hiRes: "Hi-Res"
+        case .hiRes: "高解析度无损"
         }
+    }
+
+    var isLosslessOrHigher: Bool {
+        toKmp().isLosslessOrHigher
     }
 
     var fallbacks: [Self] {
         toKmp().fallbacks.map(Self.init(kmp:))
+    }
+
+    static func resolveServerLevel(_ rawLevel: String?, fileExtension: String?, requested: Self) -> Self {
+        Self(kmp: AudioQuality.companion.resolveServerLevel(
+            rawLevel: rawLevel,
+            fileExtension: fileExtension,
+            requested: requested.toKmp()
+        ))
     }
 }
 
@@ -276,6 +288,7 @@ struct NeteaseMusicStream: Sendable {
     var fileExtension: String? = nil
     var byteCount: Int64? = nil
     var checksum: String? = nil
+    var isAccompaniment: Bool = false
 
     internal init(kmp: PlaybackStream) {
         self.url = KMPBridge.url(from: kmp.url) ?? URL(string: kmp.url) ?? URL(string: "https://invalid.local")!
@@ -284,6 +297,7 @@ struct NeteaseMusicStream: Sendable {
         self.fileExtension = kmp.fileExtension
         self.byteCount = kmp.byteCount?.int64Value
         self.checksum = kmp.checksum
+        self.isAccompaniment = kmp.isAccompaniment
     }
 
     internal init(
@@ -292,7 +306,8 @@ struct NeteaseMusicStream: Sendable {
         quality: NeteaseMusicQuality,
         fileExtension: String? = nil,
         byteCount: Int64? = nil,
-        checksum: String? = nil
+        checksum: String? = nil,
+        isAccompaniment: Bool = false
     ) {
         self.url = url
         self.expiresAt = expiresAt
@@ -300,6 +315,7 @@ struct NeteaseMusicStream: Sendable {
         self.fileExtension = fileExtension
         self.byteCount = byteCount
         self.checksum = checksum
+        self.isAccompaniment = isAccompaniment
     }
 
     internal func toKmp() -> PlaybackStream {
@@ -309,18 +325,22 @@ struct NeteaseMusicStream: Sendable {
             quality: quality.toKmp(),
             fileExtension: fileExtension,
             byteCount: byteCount.map { KotlinLong(value: $0) },
-            checksum: checksum
+            checksum: checksum,
+            isAccompaniment: isAccompaniment
         )
     }
 
     var contentVersion: String? {
+        if isAccompaniment {
+            return checksum.map { "accompany:\(quality.rawValue):\($0)" } ?? "accompany:\(quality.rawValue)"
+        }
         guard let checksum else { return nil }
         return quality.rawValue + ":" + checksum
     }
 }
 
 struct NeteaseMusicLyrics: Codable, Sendable {
-    static let currentTimingVersion = 2
+    static let currentTimingVersion = 3
     let original: String
     let translation: String
     var timingChecked: Bool? = nil

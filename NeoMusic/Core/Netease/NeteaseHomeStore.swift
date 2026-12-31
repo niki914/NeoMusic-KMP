@@ -363,6 +363,11 @@ final class NeteaseHomeStore {
         applyState(kmpStore.state.value)
     }
 
+    func refreshMissingDailyOnForeground() async {
+        try? await kmpStore.refreshMissingDailyOnForeground()
+        applyState(kmpStore.state.value)
+    }
+
     func refresh(force: Bool = true) async {
         let interval = PerformanceDiagnostics.begin("HomeRefresh")
         defer { PerformanceDiagnostics.end("HomeRefresh", interval) }

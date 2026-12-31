@@ -7,11 +7,14 @@ extension HomeMusicIntegration {
         guard case .homePlaylist(let number) = PlaylistRouteIdentity(id) else { return item }
         var item = item
         if let owner {
-            let retained = container.playlistLibrary.playlist(PlaylistRouteIdentity.accountID(owner: owner, playlistID: number))
-            item.isFavorite = retained?.isFavorite ?? false
-            item.isPinned = retained?.isPinned ?? false
+            let existing = container.playlistLibrary.playlist(PlaylistRouteIdentity.accountID(owner: owner, playlistID: number))
+            item.isPinned = existing?.isPinned ?? false
+        } else {
+            item.isPinned = false
         }
+        item.sourceOwnerID = owner
         item.isSubscribed = isPlaylistSubscribed(number)
+        item.isInLibrary = isPlaylistInLibrary(number)
         return item
     }
 
@@ -26,6 +29,7 @@ extension HomeMusicIntegration {
 
     func updateDetail(_ id: String, item: LibraryPlaylistItem, songs: [NeteaseMusicSong], clearError: Bool = false) {
         let item = syncedPlaylistMetadata(for: id, item: item)
+        if loaded[id] != nil { loaded[id]?.item = item }
         detailLibrary.setExternalCollection(item: item, songs: songs.map(mapSong), error: clearError ? nil : detailLibrary.onlineErrors[id])
     }
 
@@ -193,8 +197,10 @@ extension HomeMusicIntegration {
             return "播放列表"
         }(), artwork: .playlist)
         placeholder.isReadOnlyContent = true
+        placeholder.sourceOwnerID = owner
         if case .homePlaylist(let number) = routeIdentity {
             placeholder.isSubscribed = isPlaylistSubscribed(number)
+            placeholder.isInLibrary = isPlaylistInLibrary(number)
         }
         if detailLibrary.playlist(id) == nil { detailLibrary.setExternalCollection(item: placeholder, songs: []) }
         restoreCachedDetail(id)
@@ -209,9 +215,9 @@ extension HomeMusicIntegration {
             }
         })
         if case .homePlaylist = routeIdentity {
-            actions.toggleFavorite = { [weak self] in self?.retain(id, action: .favorite) }
-            actions.togglePin = { [weak self] in self?.retain(id, action: .pin) }
-            actions.moveToFolder = { [weak self] in self?.retain(id, action: .folder) }
+            actions.canOrganize = { [weak self] in self?.canOrganizeLibraryPlaylist(id) == true }
+            actions.togglePin = { [weak self] in self?.organizeLibraryPlaylist(id, action: .pin) }
+            actions.moveToFolder = { [weak self] in self?.organizeLibraryPlaylist(id, action: .folder) }
             actions.collect = { [weak self] in self?.changeCollection(id, subscribed: true) }
         }
         var collection = container.menuActions
@@ -399,6 +405,18 @@ extension HomeMusicIntegration {
         return account.music?.playlists.contains { $0.id == id && $0.isSubscribed == true } == true
     }
 
+    private func isPlaylistInLibrary(_ id: Int64) -> Bool {
+        guard let owner, account.music?.userID.map(String.init) == owner else { return false }
+        return account.music?.playlists.contains { $0.id == id } == true
+    }
+
+    private func canOrganizeLibraryPlaylist(_ id: String) -> Bool {
+        guard let owner, case .homePlaylist(let number) = PlaylistRouteIdentity(id),
+              isPlaylistInLibrary(number) else { return false }
+        let stableID = PlaylistRouteIdentity.accountID(owner: owner, playlistID: number)
+        return container.playlistLibrary.playlist(stableID) != nil
+    }
+
     func syncCollectedPlaylists() {
         syncOpenCollectionStates()
     }
@@ -417,60 +435,29 @@ extension HomeMusicIntegration {
         }
     }
 
-    private enum RetainAction { case favorite, pin, folder }
-    private func retain(_ id: String, action: RetainAction) {
-        guard let owner, case .homePlaylist(let number) = PlaylistRouteIdentity(id) else {
+    private enum LibraryPlaylistAction { case pin, folder }
+    private func organizeLibraryPlaylist(_ id: String, action: LibraryPlaylistAction) {
+        guard let owner, case .homePlaylist(let number) = PlaylistRouteIdentity(id),
+              isPlaylistInLibrary(number) else {
             if action == .folder || LibraryNetworkAccess.allowOnlineAction() { showsLogin = true }
             return
         }
-        guard let home = account.home, home.userID.map(String.init) == owner,
-              effectiveOwnerID.map(String.init) == owner, account.music?.userID.map(String.init) == owner else {
-            if LibraryNetworkAccess.allowOnlineAction() { container.toasts.show(.error("账户资料正在恢复，请稍后重试。")) }
-            return
-        }
-        let cached = home.cachedDetail(id: number)
-        let checkDisk = action != .folder && cached == nil && LibraryNetworkAccess.isOffline
-        if action != .folder, !checkDisk {
-            guard cached?.isComplete == true || LibraryNetworkAccess.allowOnlineAction() else { return }
+        let stableID = PlaylistRouteIdentity.accountID(owner: owner, playlistID: number)
+        guard container.playlistLibrary.playlist(stableID) != nil else { return }
+        switch action {
+        case .pin:
             LibraryHaptics.success()
-        }
-        Task { [weak self] in
-            guard let self, self.owner == owner, self.effectiveOwnerID.map(String.init) == owner,
-                  home.userID.map(String.init) == owner, self.account.music?.userID.map(String.init) == owner else { return }
-            do {
-                if checkDisk {
-                    let detail = try await home.restoreCachedDetail(id: number)
-                    guard self.owner == owner, home.userID.map(String.init) == owner else { return }
-                    guard detail?.isComplete == true || LibraryNetworkAccess.allowOnlineAction() else { return }
-                    LibraryHaptics.success()
+            withAnimation { container.playlistLibrary.togglePin(stableID) }
+            if let updated = container.playlistLibrary.playlist(stableID) {
+                if var value = loaded[id] {
+                    value.item.isPinned = updated.isPinned
+                    loaded[id] = value
+                    updateDetail(id, item: value.item, songs: value.songs)
                 }
-                try await self.load(id, complete: true)
-                guard self.owner == owner, self.effectiveOwnerID.map(String.init) == owner, let detail = self.detailLibrary.playlist(id) else { return }
-                let stableID = PlaylistRouteIdentity.accountID(owner: owner, playlistID: number)
-                var item = container.playlistLibrary.playlist(stableID) ?? LibraryPlaylistItem(id: stableID, title: detail.title, artwork: detail.artwork, sourceOwnerID: owner, subtitle: detail.subtitle)
-                item.sourceOwnerID = owner
-                container.playlistLibrary.retainOnlinePlaylist(item, songs: self.detailLibrary.songs(in: id))
-                withAnimation {
-                    switch action {
-                    case .favorite: container.playlistLibrary.toggleFavorite(stableID)
-                    case .pin: container.playlistLibrary.togglePin(stableID)
-                    case .folder: container.playlistLibrary.pendingMove = container.playlistLibrary.playlist(stableID)
-                    }
-                }
-                if let retained = container.playlistLibrary.playlist(stableID) {
-                    if var value = self.loaded[id] {
-                        value.item.isFavorite = retained.isFavorite; value.item.isPinned = retained.isPinned
-                        self.loaded[id] = value; self.updateDetail(id, item: value.item, songs: value.songs)
-                    }
-                    switch action {
-                    case .favorite:
-                        container.toasts.show(retained.isFavorite ? .favorited : .unfavorited)
-                    case .pin:
-                        container.toasts.show(retained.isPinned ? .pinned : .unpinned)
-                    case .folder: break
-                    }
-                }
-            } catch is CancellationError {} catch { container.toasts.show(.error(error.localizedDescription)) }
+                container.toasts.show(updated.isPinned ? .pinned : .unpinned)
+            }
+        case .folder:
+            container.playlistLibrary.pendingMove = container.playlistLibrary.playlist(stableID)
         }
     }
 

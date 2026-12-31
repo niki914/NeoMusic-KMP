@@ -160,6 +160,25 @@ final class NeteaseMusicClient: Sendable {
         }
     }
 
+    @concurrent func accompanimentStream(
+        id: Int64,
+        quality: NeteaseMusicQuality,
+        credential: NeteaseCredential
+    ) async throws -> NeteaseMusicStream? {
+        do {
+            return try await withKmpRuntime { runtime in
+                let result = try await runtime.playbackGateway.accompanimentStream(
+                    id: id,
+                    quality: quality.toKmp(),
+                    credential: credential.toKmp()
+                )
+                return result.map(NeteaseMusicStream.init(kmp:))
+            }
+        } catch {
+            throw KMPBridge.mapMusicError(error)
+        }
+    }
+
     @concurrent func lyrics(id: Int64, credential: NeteaseCredential) async throws -> NeteaseMusicLyrics {
         do {
             return try await withKmpRuntime { runtime in

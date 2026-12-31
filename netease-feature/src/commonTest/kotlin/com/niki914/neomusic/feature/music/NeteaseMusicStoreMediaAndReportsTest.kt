@@ -33,17 +33,19 @@ class NeteaseMusicStoreMediaAndReportsTest {
             val db = openDb()
             try {
                 val pages = RoomPageCacheStore(db.pageCacheDao(), PageCacheNamespaces.MUSIC, ioDispatcher = StandardTestDispatcher(testScheduler))
-                val v2 = RawLyrics("[00:01]v2", "", timingVersion = RawLyrics.CURRENT_TIMING_VERSION)
+                val v3 = RawLyrics("[00:01]v3", "", timingVersion = RawLyrics.CURRENT_TIMING_VERSION)
                 val stale = RawLyrics("[00:01]old", "", timingVersion = 1)
-                val wordTimed = RawLyrics("<0,100>word", "", timingChecked = true, timingVersion = 1)
-                pages.saveJson("1", MusicLibraryPersistence.lyricsKey(1L), v2.toDto(), FeatureJson)
-                pages.saveJson("1", MusicLibraryPersistence.lyricsKey(2L), wordTimed.toDto(), FeatureJson)
+                val staleWordTimed = RawLyrics("<0,100>word", "", timingChecked = true, timingVersion = 1)
+                val freshWordTimed = RawLyrics("<0,100>word-v3", "", timingChecked = true, timingVersion = RawLyrics.CURRENT_TIMING_VERSION)
+                pages.saveJson("1", MusicLibraryPersistence.lyricsKey(1L), v3.toDto(), FeatureJson)
+                pages.saveJson("1", MusicLibraryPersistence.lyricsKey(2L), staleWordTimed.toDto(), FeatureJson)
                 pages.saveJson("1", MusicLibraryPersistence.lyricsKey(3L), stale.toDto(), FeatureJson)
                 pages.saveJson("1", MusicLibraryPersistence.lyricsKey(4L), stale.toDto(), FeatureJson)
 
                 val lyricsGw = FakeLyricsGateway().apply {
                     rawHandler = { id, _ ->
                         when (id) {
+                            2L -> freshWordTimed
                             3L -> RawLyrics("", "")
                             4L -> throw DomainError.AuthenticationRequired
                             else -> error("unexpected $id")
@@ -62,12 +64,14 @@ class NeteaseMusicStoreMediaAndReportsTest {
                 )
                 store.activateMusic(MusicTestSamples.session(1L), refresh = false)
 
-                assertEquals(v2, store.lyrics(1L))
-                assertEquals(wordTimed, store.lyrics(2L))
+                assertEquals(v3, store.lyrics(1L))
                 assertEquals(0, lyricsGw.fetchCalls)
 
-                assertEquals(stale, store.lyrics(3L))
+                assertEquals(freshWordTimed, store.lyrics(2L))
                 assertEquals(1, lyricsGw.fetchCalls)
+
+                assertEquals(stale, store.lyrics(3L))
+                assertEquals(2, lyricsGw.fetchCalls)
                 store.waitForCacheWrites()
                 val persisted = MusicLibraryPersistence(pages, KeyedCacheWriter(pages, backgroundScope)).loadLyrics("1", 3L)
                 assertEquals(stale, persisted)
@@ -76,7 +80,7 @@ class NeteaseMusicStoreMediaAndReportsTest {
 
                 store.applyMonitoredNetworkPath(isOffline = true, isCellular = null)
                 assertEquals(stale, store.lyrics(4L))
-                assertEquals(2, lyricsGw.fetchCalls)
+                assertEquals(3, lyricsGw.fetchCalls)
                 store.close()
             } finally {
                 db.close()

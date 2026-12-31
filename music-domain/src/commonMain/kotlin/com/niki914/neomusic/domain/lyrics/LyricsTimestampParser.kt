@@ -57,6 +57,18 @@ internal object LyricsTimestampParser {
         return if (start == 0 && end == text.length) text else text.substring(start, end)
     }
 
+    fun trimLeadingWhitespace(text: String): String {
+        var start = 0
+        while (start < text.length && isLyricWhitespace(text[start])) start++
+        return if (start == 0) text else text.substring(start)
+    }
+
+    fun trimTrailingWhitespace(text: String): String {
+        var end = text.length
+        while (end > 0 && isLyricWhitespace(text[end - 1])) end--
+        return if (end == text.length) text else text.substring(0, end)
+    }
+
     fun trimLeadingHorizontalWhitespace(text: String): String {
         var start = 0
         while (start < text.length && (text[start] == ' ' || text[start] == '\t')) start++
@@ -261,20 +273,24 @@ internal object LyricsTimestampParser {
             }
         }
 
-        if (words.isNotEmpty()) {
+        while (words.isNotEmpty()) {
             val first = words[0]
-            val trimmedStart = trimLeadingHorizontalWhitespace(first.text)
-            if (trimmedStart != first.text) {
-                if (trimmedStart.isEmpty()) words.removeAt(0)
-                else words[0] = LyricWord(trimmedStart, first.startSeconds, first.endSeconds)
+            val trimmedStart = trimLeadingWhitespace(first.text)
+            if (trimmedStart == first.text) break
+            if (trimmedStart.isEmpty()) words.removeAt(0)
+            else {
+                words[0] = LyricWord(trimmedStart, first.startSeconds, first.endSeconds)
+                break
             }
         }
-        if (words.isNotEmpty()) {
+        while (words.isNotEmpty()) {
             val last = words[words.size - 1]
-            val trimmedEnd = trimTrailingHorizontalWhitespace(last.text)
-            if (trimmedEnd != last.text) {
-                if (trimmedEnd.isEmpty()) words.removeAt(words.size - 1)
-                else words[words.size - 1] = LyricWord(trimmedEnd, last.startSeconds, last.endSeconds)
+            val trimmedEnd = trimTrailingWhitespace(last.text)
+            if (trimmedEnd == last.text) break
+            if (trimmedEnd.isEmpty()) words.removeAt(words.size - 1)
+            else {
+                words[words.size - 1] = LyricWord(trimmedEnd, last.startSeconds, last.endSeconds)
+                break
             }
         }
 

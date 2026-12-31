@@ -292,20 +292,51 @@ final class OnlineAudioCacheStore {
 
     func cachedFileURL(owner: Int64, songID: Int64, stream: NeteaseMusicStream) -> URL? {
         guard limit.isEnabled, let ext = Self.fileExtension(for: stream) else { return nil }
-        let key = Self.cacheKey(songID: songID, quality: stream.quality, version: stream.contentVersion)
-        let file = root
-            .appendingPathComponent(String(owner), isDirectory: true)
-            .appendingPathComponent("Audio", isDirectory: true)
-            .appendingPathComponent(key)
-            .appendingPathExtension(ext)
-        guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-              values.isRegularFile == true,
-              let size = values.fileSize, size > 0 else { return nil }
-        if let expected = stream.byteCount, expected > 0, Int64(size) != expected {
-            return nil
-        }
+        let file = destinationFileURL(owner: owner, songID: songID, stream: stream, ext: ext)
+        guard Self.isUsableFile(file, expectedBytes: stream.byteCount) else { return nil }
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
         return file
+    }
+
+    func cachedAccompanimentURL(owner: Int64, songID: Int64) -> URL? {
+        guard limit.isEnabled else { return nil }
+        let dir = root
+            .appendingPathComponent(String(owner), isDirectory: true)
+            .appendingPathComponent("Audio", isDirectory: true)
+        let baseName = Self.accompanimentFileBaseName(songID: songID)
+        for ext in ["m4a", "flac", "mp3", "aac", "wav"] {
+            let file = dir.appendingPathComponent(baseName).appendingPathExtension(ext)
+            if Self.isUsableFile(file, expectedBytes: nil) {
+                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+                return file
+            }
+        }
+        return nil
+    }
+
+    private func destinationFileURL(owner: Int64, songID: Int64, stream: NeteaseMusicStream, ext: String) -> URL {
+        let audioDir = root
+            .appendingPathComponent(String(owner), isDirectory: true)
+            .appendingPathComponent("Audio", isDirectory: true)
+        if stream.isAccompaniment {
+            return audioDir.appendingPathComponent(Self.accompanimentFileBaseName(songID: songID)).appendingPathExtension(ext)
+        }
+        let key = Self.cacheKey(songID: songID, quality: stream.quality, version: stream.contentVersion)
+        return audioDir.appendingPathComponent(key).appendingPathExtension(ext)
+    }
+
+    private nonisolated static func accompanimentFileBaseName(songID: Int64) -> String {
+        "\(songID)_accompany"
+    }
+
+    private nonisolated static func isUsableFile(_ file: URL, expectedBytes: Int64?) -> Bool {
+        guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true,
+              let size = values.fileSize, size > 0 else { return false }
+        if let expected = expectedBytes, expected > 0, Int64(size) != expected {
+            return false
+        }
+        return true
     }
 
     func makeStreamCacheConfiguration(
@@ -366,11 +397,17 @@ final class OnlineAudioCacheStore {
         try? await kmpStoreBox.value.clearCache()
     }
 
-    nonisolated static func cacheKey(songID: Int64, quality: NeteaseMusicQuality, version: String?) -> String {
+    nonisolated static func cacheKey(
+        songID: Int64,
+        quality: NeteaseMusicQuality,
+        version: String?,
+        isAccompaniment: Bool = false
+    ) -> String {
         NeoMusicCore.OnlineAudioCacheStore.companion.cacheKey(
             trackId: songID,
             quality: quality.toKmp(),
-            contentVersion: version
+            contentVersion: version,
+            isAccompaniment: isAccompaniment
         )
     }
 

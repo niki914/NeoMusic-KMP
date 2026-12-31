@@ -229,64 +229,6 @@ final class NeteaseAccountClientTests: XCTestCase, @unchecked Sendable {
     }
 }
 
-private final class NeteaseAccountURLProtocol: URLProtocol, @unchecked Sendable {
-    struct State: Sendable {
-        var body = Data()
-        var status = 200
-        var error: URLError?
-        var headers: [String: String] = [:]
-        var sentCookies: [String] = []
-        var pending: NeteaseAccountURLProtocol?
-        var wait = false
-        var started: XCTestExpectation?
-        var stopped: XCTestExpectation?
-    }
-    static let state = Mutex(State())
-    private let stopExpectation = Mutex<XCTestExpectation?>(nil)
-
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func startLoading() {
-        let state = Self.state.withLock { state in
-            state.sentCookies.append(request.value(forHTTPHeaderField: "Cookie") ?? "")
-            if state.wait { state.pending = self }
-            return state
-        }
-        stopExpectation.withLock { $0 = state.stopped }
-        state.started?.fulfill()
-        guard !state.wait else { return }
-        finish(state)
-    }
-
-    static func finishPending() {
-        let snapshot = state.withLock { state in
-            let snapshot = state
-            state.pending = nil
-            return snapshot
-        }
-        snapshot.pending?.finish(snapshot)
-    }
-
-    private func finish(_ state: State) {
-        if let error = state.error {
-            client?.urlProtocol(self, didFailWithError: error)
-            return
-        }
-        let response = HTTPURLResponse(url: request.url!, statusCode: state.status, httpVersion: nil, headerFields: state.headers)!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: state.body)
-        client?.urlProtocolDidFinishLoading(self)
-    }
-    override func stopLoading() {
-        Self.state.withLock { if $0.pending === self { $0.pending = nil } }
-        let expectation = stopExpectation.withLock { pending in
-            defer { pending = nil }
-            return pending
-        }
-        expectation?.fulfill()
-    }
-}
-
 @MainActor
 final class NeteaseHomeDynamicFeedTests: XCTestCase {
     private func offlineArtworkSession() -> URLSession {
@@ -2547,7 +2489,7 @@ private final class NeteaseFavoriteRouteProtocol: URLProtocol, @unchecked Sendab
     override func stopLoading() {}
 }
 
-private final class NeteaseCapturedHandlerProtocol: URLProtocol, @unchecked Sendable {
+final class NeteaseCapturedHandlerProtocol: URLProtocol, @unchecked Sendable {
     struct State: @unchecked Sendable {
         var handler: (@Sendable (URLRequest) -> String)?
         var requests: [URLRequest] = []
