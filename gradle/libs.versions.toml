@@ -12,12 +12,12 @@ junit = "4.13.2"
 
 # Android App (aligned to Kotlin 2.2.10 / AGP 9.1.1)
 androidCoreKtx = "1.16.0"
-activityCompose = "1.10.1"
+activityCompose = "1.13.0"
 lifecycle = "2.9.4"
-composeBom = "2025.09.01"
-graphicsShapes = "1.0.1"
-kyantBackdrop = "2.0.0-alpha03"
-materialColorUtilities = "2.1.1"
+composeBom = "2026.12.00"
+graphicsShapes = "1.1.0"
+kyantBackdrop = "2.0.2"
+materialColorUtilities = "6.1.0"
 coil = "3.4.0"
 media3 = "1.11.1"
 zxing = "3.5.4"
@@ -42,7 +42,7 @@ androidx-activity-compose = { group = "androidx.activity", name = "activity-comp
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
 androidx-lifecycle-viewmodel-compose = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle" }
-androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
+androidx-compose-bom = { group = "androidx.compose", name = "compose-bom-alpha", version.ref = "composeBom" }
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
 androidx-compose-ui-text = { group = "androidx.compose.ui", name = "ui-text" }

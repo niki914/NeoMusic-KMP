@@ -38,6 +38,9 @@ DEFAULT_EXCLUDE_PREFIXES = (
     "NeoMusicTests/",
     "NeoMusicWidget/",
     "Packages/",
+    "androidApp/src/main/java/com/kyant/shapes/",
+    "androidApp/src/main/java/com/nevoit/kinetic/",
+    "androidApp/src/main/java/com/nevoit/material/",
 )
 
 

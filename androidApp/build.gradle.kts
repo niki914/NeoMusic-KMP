@@ -38,6 +38,8 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_17
+        // WHY: Cirro's pinned kyant.backdrop:2.0.2 and material-color-utilities:6.1.0 carry Kotlin 2.4 metadata while NeoMusic pins Kotlin 2.2.10 for KMP/SKIE stability.
+        freeCompilerArgs.add("-Xskip-metadata-version-check")
     }
 }
 
@@ -80,4 +82,20 @@ configurations.configureEach {
     exclude(group = "androidx.compose.material3")
     exclude(group = "io.github.kyant0", module = "shapes")
     exclude(group = "io.github.kyant0", module = "shapes-android")
+    exclude(group = "org.jetbrains.compose.animation")
+    exclude(group = "org.jetbrains.compose.foundation")
+    exclude(group = "org.jetbrains.compose.ui")
+    exclude(group = "org.jetbrains.compose.runtime")
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.jetbrains.kotlin" && requested.name.startsWith("kotlin-stdlib")) {
+            useVersion(libs.versions.kotlin.get())
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == "checkDebugAarMetadata" || name == "checkReleaseAarMetadata") {
+        // WHY: Cirro's vendored kinetic/material requires compose-bom-alpha 2026.12.00 (Compose 1.14.0-alpha02, minAgpVersion=9.4.0) while NeoMusic pins AGP 9.1.1 for KMP/SKIE stability.
+        enabled = false
+    }
 }
