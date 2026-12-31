@@ -275,6 +275,14 @@ extension PlaybackAudioBackend {
                 return
             }
         }
+        if let incomingLocal = incoming.localNode,
+           incomingLocal.needsManualRenderClockObservation {
+            incomingLocal.ensureManualRenderClockPrimed()
+            let waitFloor = max(0.25, graph.bufferedLeadSeconds + 0.25)
+            if remaining > waitFloor {
+                return
+            }
+        }
         guard let endHostTime = gaplessLatencyAdjustedEndHostTime() else { return }
         gaplessStart = endHostTime
         gaplessOutgoingEnded = false
