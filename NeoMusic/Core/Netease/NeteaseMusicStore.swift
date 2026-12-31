@@ -31,6 +31,7 @@ final class NeteaseMusicStore {
             let quality = wifiQuality.toKmp()
             let store = SendableBox(kmpStore)
             if !isCellular, wifiQuality != oldValue {
+                invalidateAccompanimentProbes()
                 pendingLocalQualityEffects.append(wifiQuality)
                 onQualityChange?()
             }
@@ -45,6 +46,7 @@ final class NeteaseMusicStore {
             let quality = cellularQuality.toKmp()
             let store = SendableBox(kmpStore)
             if isCellular, cellularQuality != oldValue {
+                invalidateAccompanimentProbes()
                 pendingLocalQualityEffects.append(cellularQuality)
                 onQualityChange?()
             }
@@ -79,6 +81,62 @@ final class NeteaseMusicStore {
     @ObservationIgnored private var stateTask: Task<Void, Never>?
     @ObservationIgnored private var effectTask: Task<Void, Never>?
     @ObservationIgnored private var isApplyingKmpState = false
+    struct AccompanimentCacheKey: Hashable, Sendable {
+        let songID: Int64
+        let quality: NeteaseMusicQuality
+    }
+
+    enum AccompanimentProbeResult: Sendable {
+        case available(NeteaseMusicStream)
+        case unavailable
+    }
+
+    @MainActor
+    final class AccompanimentProbeInFlight {
+        var task: Task<Void, Never>?
+        var waiters: [UUID: CheckedContinuation<NeteaseMusicStream?, Error>] = [:]
+        private(set) var isCompleted = false
+
+        func finish(_ result: Result<NeteaseMusicStream?, Error>) {
+            guard !isCompleted else { return }
+            isCompleted = true
+            let pending = waiters.values
+            waiters.removeAll()
+            for continuation in pending {
+                continuation.resume(with: result)
+            }
+        }
+
+        @discardableResult
+        func cancelWaiter(_ id: UUID) -> Bool {
+            guard let continuation = waiters.removeValue(forKey: id) else { return false }
+            continuation.resume(throwing: CancellationError())
+            if waiters.isEmpty, !isCompleted {
+                isCompleted = true
+                task?.cancel()
+                return true
+            }
+            return false
+        }
+
+        func cancelAll(with error: Error = CancellationError()) {
+            guard !isCompleted else { return }
+            isCompleted = true
+            task?.cancel()
+            let pending = waiters.values
+            waiters.removeAll()
+            for continuation in pending {
+                continuation.resume(throwing: error)
+            }
+        }
+    }
+
+    enum AccompanimentProbeInvalidationError: Error {
+        case qualityChanged
+    }
+
+    @ObservationIgnored var accompanimentCache: [Int64: AccompanimentProbeResult] = [:]
+    @ObservationIgnored var accompanimentProbeTasks: [AccompanimentCacheKey: AccompanimentProbeInFlight] = [:]
     @ObservationIgnored private var lastOpenedAutoMixOwner: Int64?
     @ObservationIgnored private var lastOpenedAutoMixRevision: Int64?
     @ObservationIgnored private var pendingLocalQualityEffects: [NeteaseMusicQuality] = []
@@ -144,7 +202,7 @@ final class NeteaseMusicStore {
         configureObserversAndMonitor()
     }
 
-    isolated deinit {
+    deinit {
         stateTask?.cancel()
         effectTask?.cancel()
         monitor.cancel()
@@ -259,6 +317,7 @@ final class NeteaseMusicStore {
         case .sessionInvalidated:
             lastOpenedAutoMixOwner = nil
             lastOpenedAutoMixRevision = nil
+            invalidateAccompanimentProbes(reason: CancellationError())
             autoMixFiles.revoke()
             onSessionInvalidated?()
         case .qualityChanged(let changed):
@@ -267,9 +326,11 @@ final class NeteaseMusicStore {
                 pendingLocalQualityEffects.remove(at: index)
                 return
             }
+            invalidateAccompanimentProbes()
             onQualityChange?()
         case .networkQualityChanged:
             pendingLocalQualityEffects.removeAll()
+            invalidateAccompanimentProbes()
             onNetworkQualityChange?()
         }
     }
@@ -311,6 +372,7 @@ final class NeteaseMusicStore {
     func invalidate(preserveDiskState: Bool = false) async {
         lastOpenedAutoMixOwner = nil
         lastOpenedAutoMixRevision = nil
+        invalidateAccompanimentProbes(reason: CancellationError())
         if !preserveDiskState, let priorOwner = userID {
             autoMixFiles.remove(owner: priorOwner)
         } else {
@@ -453,7 +515,10 @@ final class NeteaseMusicStore {
             isCellular: KotlinBoolean(value: cellular)
         )
         AppLogger.network.notice("network.state offline=\(self.isOffline) cellular=\(cellular)")
-        if playbackQuality != previous { onNetworkQualityChange?() }
+        if playbackQuality != previous {
+            invalidateAccompanimentProbes()
+            onNetworkQualityChange?()
+        }
     }
 
     nonisolated static func classifyNetworkPath(

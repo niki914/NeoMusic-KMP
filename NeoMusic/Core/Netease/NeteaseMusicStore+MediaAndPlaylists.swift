@@ -26,6 +26,133 @@ extension NeteaseMusicStore {
         }
     }
 
+    func cachedAccompanimentURL(owner: Int64, songID: Int64) -> URL? {
+        streamCache.cachedAccompanimentURL(owner: owner, songID: songID)
+    }
+
+    func invalidateAccompanimentProbes(reason error: Error = AccompanimentProbeInvalidationError.qualityChanged) {
+        accompanimentCache.removeAll()
+        let pending = accompanimentProbeTasks.values
+        accompanimentProbeTasks.removeAll()
+        for entry in pending {
+            entry.cancelAll(with: error)
+        }
+    }
+
+    func probeAccompaniment(songID: Int64) async throws -> NeteaseMusicStream? {
+        for attempt in 0..<3 {
+            do {
+                return try await probeAccompanimentOnce(songID: songID)
+            } catch AccompanimentProbeInvalidationError.qualityChanged {
+                try Task.checkCancellation()
+                guard attempt < 2 else { throw URLError(.cancelled) }
+                continue
+            }
+        }
+        throw URLError(.cancelled)
+    }
+
+    private func probeAccompanimentOnce(songID: Int64) async throws -> NeteaseMusicStream? {
+        try Task.checkCancellation()
+        if isOffline {
+            if let owner = userID, let local = cachedAccompanimentURL(owner: owner, songID: songID) {
+                return NeteaseMusicStream(
+                    url: local,
+                    expiresAt: .distantFuture,
+                    quality: playbackQuality,
+                    fileExtension: local.pathExtension,
+                    isAccompaniment: true
+                )
+            }
+            throw URLError(.notConnectedToInternet)
+        }
+        let quality = playbackQuality
+        let key = AccompanimentCacheKey(songID: songID, quality: quality)
+        if let cached = accompanimentCache[songID] {
+            switch cached {
+            case .unavailable:
+                return nil
+            case .available(let stream) where stream.expiresAt > Date():
+                return stream
+            case .available:
+                accompanimentCache.removeValue(forKey: songID)
+            }
+        }
+        let revision = generation
+        let inFlight: AccompanimentProbeInFlight
+        if let existing = accompanimentProbeTasks[key], !existing.isCompleted {
+            inFlight = existing
+        } else {
+            let created = AccompanimentProbeInFlight()
+            accompanimentProbeTasks[key] = created
+            let task = Task<Void, Never> { @MainActor [weak self, weak created] in
+                guard let created else { return }
+                guard let self else {
+                    created.finish(.failure(CancellationError()))
+                    return
+                }
+                do {
+                    let kmpResult = try await self.kmpStore.accompanimentStream(trackId: songID)
+                    let result = kmpResult.map(NeteaseMusicStream.init(kmp:))
+                    if self.generation == revision {
+                        if self.accompanimentProbeTasks[key] === created {
+                            self.accompanimentProbeTasks.removeValue(forKey: key)
+                        }
+                        if !created.isCompleted, self.playbackQuality == quality {
+                            self.accompanimentCache[songID] = result.map(AccompanimentProbeResult.available) ?? .unavailable
+                        }
+                    }
+                    created.finish(.success(result))
+                } catch {
+                    if self.generation == revision, self.accompanimentProbeTasks[key] === created {
+                        self.accompanimentProbeTasks.removeValue(forKey: key)
+                    }
+                    created.finish(.failure(KMPBridge.mapMusicError(error)))
+                }
+            }
+            created.task = task
+            inFlight = created
+        }
+
+        let waiterID = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    if inFlight.waiters.isEmpty, !inFlight.isCompleted {
+                        inFlight.cancelAll()
+                        if self.generation == revision, self.accompanimentProbeTasks[key] === inFlight {
+                            self.accompanimentProbeTasks.removeValue(forKey: key)
+                        }
+                    }
+                    return
+                }
+                if inFlight.isCompleted {
+                    if self.playbackQuality == quality, let cached = self.accompanimentCache[songID] {
+                        switch cached {
+                        case .available(let stream): continuation.resume(returning: stream)
+                        case .unavailable: continuation.resume(returning: nil)
+                        }
+                    } else {
+                        continuation.resume(throwing: AccompanimentProbeInvalidationError.qualityChanged)
+                    }
+                    return
+                }
+                inFlight.waiters[waiterID] = continuation
+            }
+        } onCancel: {
+            Task { @MainActor [weak self, weak inFlight] in
+                guard let inFlight else { return }
+                if inFlight.cancelWaiter(waiterID),
+                   let self,
+                   self.generation == revision,
+                   self.accompanimentProbeTasks[key] === inFlight {
+                    self.accompanimentProbeTasks.removeValue(forKey: key)
+                }
+            }
+        }
+    }
+
     func cachedStreamURL(owner: Int64, songID: Int64, stream: NeteaseMusicStream) -> URL? {
         streamCache.cachedFileURL(owner: owner, songID: songID, stream: stream)
     }

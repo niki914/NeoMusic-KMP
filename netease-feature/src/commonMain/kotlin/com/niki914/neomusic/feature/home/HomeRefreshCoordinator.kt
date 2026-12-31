@@ -34,6 +34,8 @@ internal class HomeRefreshCoordinator(
     private val sourceTasks = mutableMapOf<HomeRetrySource, Job>()
     private val sourceTaskIds = mutableMapOf<HomeRetrySource, String>()
 
+    internal val hasActiveRefresh: Boolean get() = refreshTask?.isActive == true
+
     fun clear() {
         refreshTask = null
         refreshId = null

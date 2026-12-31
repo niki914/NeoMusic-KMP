@@ -7,7 +7,7 @@ data class RawLyrics(
     val timingVersion: Int? = null,
 ) {
     companion object {
-        const val CURRENT_TIMING_VERSION = 2
+        const val CURRENT_TIMING_VERSION = 3
     }
 }
 

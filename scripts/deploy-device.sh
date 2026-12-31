@@ -79,8 +79,8 @@ codesign --verify --strict "$WIDGET"
 
 BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
 SIGNED_TEAM=$(codesign -dv "$APP" 2>&1 | awk -F'=' '/^TeamIdentifier=/ {print $2; exit}')
-if [[ "$BUNDLE_ID" != "com.elsterlee.NeoMusic" ]]; then
-  echo "Bundle ID 异常 ($BUNDLE_ID != com.elsterlee.NeoMusic)，已中止以防误覆盖其他应用。" >&2
+if [[ "$BUNDLE_ID" != "com.elsterlee.NeoMusic.kmp" ]]; then
+  echo "Bundle ID 异常 ($BUNDLE_ID != com.elsterlee.NeoMusic.kmp)，已中止以防误覆盖其他应用。" >&2
   exit 1
 fi
 if [[ "$SIGNED_TEAM" != "$TEAM_ID" ]]; then
@@ -93,4 +93,4 @@ xcrun devicectl device install app --device "$DEVICE" "$APP"
 if (( LAUNCH )); then
   xcrun devicectl device process launch --device "$DEVICE" --terminate-existing "$BUNDLE_ID"
 fi
-echo "已完成原位覆盖安装并启动 $BUNDLE_ID（本地音乐、歌单、登录态与桌面小组件共享组完整保留）。"
+echo "已完成原位覆盖安装并启动 ${BUNDLE_ID}（本地音乐、歌单、登录态与桌面小组件共享组完整保留）。"

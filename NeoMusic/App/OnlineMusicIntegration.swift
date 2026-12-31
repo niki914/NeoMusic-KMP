@@ -138,12 +138,95 @@ final class OnlineLibraryIntegration {
             }
             let stream = try await music.stream(songID: parts.song)
             if let cached = music.cachedStreamURL(owner: parts.owner, songID: parts.song, stream: stream) {
-                return PlaybackResource(url: cached, quality: stream.quality.rawValue, songID: id)
+                return PlaybackResource(url: cached, quality: stream.quality.rawValue, songID: id,
+                                        fileExtension: stream.fileExtension)
             }
             let cacheConfig = music.streamCacheConfiguration(owner: parts.owner, songID: parts.song, stream: stream)
             return PlaybackResource(url: stream.url, expiresAt: stream.expiresAt, quality: stream.quality.rawValue,
                                     autoMixSource: music.autoMixSource(owner: parts.owner, songID: parts.song, stream: stream),
-                                    streamCache: cacheConfig)
+                                    streamCache: cacheConfig,
+                                    fileExtension: stream.fileExtension)
+        }
+        container.player.probeSingAlongAvailability = { [weak music, weak container] id in
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-uiTestSingAlong"), id == "PlaybackProbe.wav" {
+                return true
+            }
+            #endif
+            guard let music,
+                  let target = Self.resolveSingAlongTarget(
+                      trackID: id,
+                      music: music,
+                      downloadedOnlineSongID: container?.catalog.downloadedOnlineSongID
+                  ) else {
+                return false
+            }
+            do {
+                return try await music.probeAccompaniment(songID: target.songID) != nil
+            } catch {
+                // 网络波动或离线未命中缓存时返回 nil，避免误将曲目永久标为无伴奏。
+                return nil
+            }
+        }
+        container.player.resolveSingAlongResource = { [weak music, weak container] id, initialVocalLevel in
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-uiTestSingAlong"), id == "PlaybackProbe.wav" {
+                let probe4ChURL = URL.temporaryDirectory
+                    .appending(path: "NeoMusicPlaybackUITest")
+                    .appending(path: "PlaybackProbe4Ch.wav")
+                if FileManager.default.fileExists(atPath: probe4ChURL.path) {
+                    return PlaybackResource(
+                        url: probe4ChURL,
+                        songID: id,
+                        disablesAutoMix: true,
+                        channelMix: .fourChannelSingAlong(initialVocalLevel: initialVocalLevel)
+                    )
+                }
+            }
+            #endif
+            guard let music,
+                  let target = Self.resolveSingAlongTarget(
+                      trackID: id,
+                      music: music,
+                      downloadedOnlineSongID: container?.catalog.downloadedOnlineSongID
+                  ) else {
+                return nil
+            }
+            guard let stream = try await music.probeAccompaniment(songID: target.songID) else {
+                return nil
+            }
+            let channelMix: PlaybackChannelMix = .fourChannelSingAlong(initialVocalLevel: initialVocalLevel)
+            if stream.url.isFileURL {
+                return PlaybackResource(
+                    url: stream.url,
+                    quality: stream.quality.rawValue,
+                    songID: id,
+                    disablesAutoMix: true,
+                    channelMix: channelMix,
+                    fileExtension: stream.fileExtension
+                )
+            }
+            if let cached = music.cachedStreamURL(owner: target.owner, songID: target.songID, stream: stream) {
+                return PlaybackResource(
+                    url: cached,
+                    quality: stream.quality.rawValue,
+                    songID: id,
+                    disablesAutoMix: true,
+                    channelMix: channelMix,
+                    fileExtension: stream.fileExtension
+                )
+            }
+            let cacheConfig = music.streamCacheConfiguration(owner: target.owner, songID: target.songID, stream: stream)
+            return PlaybackResource(
+                url: stream.url,
+                expiresAt: stream.expiresAt,
+                quality: stream.quality.rawValue,
+                songID: id,
+                streamCache: cacheConfig,
+                disablesAutoMix: true,
+                channelMix: channelMix,
+                fileExtension: stream.fileExtension
+            )
         }
         container.player.onPlaybackConfirmed = { [weak account, weak container, weak music] song, collection in
             guard let account, let container, let music,
@@ -467,6 +550,21 @@ final class OnlineLibraryIntegration {
         case .ui: .ui
         case .interrupt: .interrupt
         }
+    }
+
+    private static func resolveSingAlongTarget(
+        trackID: String,
+        music: NeteaseMusicStore,
+        downloadedOnlineSongID: ((String) -> Int64?)?
+    ) -> (owner: Int64, songID: Int64)? {
+        guard let owner = music.userID else { return nil }
+        if let parts = OnlineSongIdentity.parse(trackID), parts.owner == owner {
+            return (owner, parts.song)
+        }
+        if let downloadedID = downloadedOnlineSongID?(trackID), downloadedID > 0 {
+            return (owner, downloadedID)
+        }
+        return nil
     }
 
     private static func resolveReportingTarget(_ song: LibrarySongItem,

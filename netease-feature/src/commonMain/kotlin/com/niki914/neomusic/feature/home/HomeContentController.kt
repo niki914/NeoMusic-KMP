@@ -20,6 +20,7 @@ import com.niki914.neomusic.feature.infra.ScopedArtworkLoader
 import com.niki914.neomusic.feature.infra.SessionScope
 import com.niki914.neomusic.feature.infra.UuidGenerator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
 
@@ -40,6 +41,14 @@ internal class HomeContentController(
     private val requestDisplayedArtwork: () -> Unit,
     private val notifyChanged: () -> Unit,
 ) {
+    private var dailyRefresh: Pair<String, Job>? = null
+
+    internal val hasActiveDailyRefresh: Boolean get() = dailyRefresh?.second?.isActive == true
+
+    fun clear() {
+        dailyRefresh = null
+    }
+
     fun today(): String = AsiaShanghaiCalendar.todayString(clock.nowEpochMillis())
 
     suspend fun refreshCharts(credential: AuthCredential?, revision: Long) {
@@ -171,10 +180,30 @@ internal class HomeContentController(
     }
 
     suspend fun refreshDaily(credential: AuthCredential?, revision: Long) {
-        if (credential == null) return
+        if (credential == null || !sessionScope.isCurrent(revision)) return
+        val date = today()
+        val pending = dailyRefresh
+        if (pending != null && pending.first == date) {
+            pending.second.join()
+            return
+        }
+        dailyRefresh?.second?.cancel()
+        val job = sessionScope.launchTracked {
+            try {
+                loadDaily(credential, revision, date)
+            } finally {
+                if (sessionScope.isCurrent(revision) && dailyRefresh?.first == date) {
+                    dailyRefresh = null
+                }
+            }
+        }
+        dailyRefresh = date to job
+        job.join()
+    }
+
+    private suspend fun loadDaily(credential: AuthCredential, revision: Long, date: String) {
         try {
             coroutineContext.ensureActive()
-            val date = today()
             val tracks = catalogGateway.dailyRecommendations(credential)
             coroutineContext.ensureActive()
             if (!sessionScope.isCurrent(revision)) return

@@ -6,6 +6,12 @@ interface PlaybackGateway {
     @Throws(Exception::class)
     suspend fun stream(id: Long, quality: AudioQuality, credential: AuthCredential): PlaybackStream
     @Throws(Exception::class)
+    suspend fun accompanimentStream(
+        id: Long,
+        quality: AudioQuality,
+        credential: AuthCredential,
+    ): PlaybackStream? = null
+    @Throws(Exception::class)
     suspend fun downloadSource(id: Long, quality: AudioQuality, credential: AuthCredential): DownloadSource
     @Throws(Exception::class)
     suspend fun downloadTracks(ids: List<Long>, credential: AuthCredential): List<DownloadTrack>

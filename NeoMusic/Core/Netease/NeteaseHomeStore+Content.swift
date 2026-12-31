@@ -150,6 +150,17 @@ extension NeteaseHomeStore {
         return URL(fileURLWithPath: path)
     }
 
+    func ribbonArtworkFile(_ remote: URL) async -> URL? {
+        if let file = cachedArtworkURL(remote: remote) { return file }
+        let revision = sessionRevision
+        if let file = await resolveArtworkFile(remote) { return file }
+        guard sessionRevision == revision else { return nil }
+        // Animated cards have no image view to retry a failed cover load.
+        do { try await Task.sleep(for: .seconds(1)) } catch { return nil }
+        guard sessionRevision == revision else { return nil }
+        return await resolveArtworkFile(remote)
+    }
+
     func requestDisplayedArtwork() {
         kmpStore.requestDisplayedArtwork()
     }

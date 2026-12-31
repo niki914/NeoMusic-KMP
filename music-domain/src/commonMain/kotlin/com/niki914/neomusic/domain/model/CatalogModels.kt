@@ -78,6 +78,12 @@ enum class AudioQuality(val wireValue: String) {
     LOSSLESS("lossless"),
     HI_RES("hires");
 
+    val isLosslessOrHigher: Boolean
+        get() = when (this) {
+            STANDARD, HIGH -> false
+            LOSSLESS, HI_RES -> true
+        }
+
     val fallbacks: List<AudioQuality>
         get() = when (this) {
             STANDARD -> listOf(STANDARD)
@@ -85,6 +91,35 @@ enum class AudioQuality(val wireValue: String) {
             LOSSLESS -> listOf(LOSSLESS, HIGH, STANDARD)
             HI_RES -> listOf(HI_RES, LOSSLESS, HIGH, STANDARD)
         }
+
+    companion object {
+        private val KNOWN_LOSSY_EXTENSIONS = setOf("mp3", "aac", "ogg", "opus", "wma")
+
+        fun resolveServerLevel(
+            rawLevel: String?,
+            fileExtension: String?,
+            requested: AudioQuality,
+        ): AudioQuality {
+            val ext = fileExtension?.trim()?.lowercase()
+            val isKnownLossy = ext != null && ext in KNOWN_LOSSY_EXTENSIONS
+            val normalized = rawLevel?.trim()?.lowercase().orEmpty()
+
+            val parsed = when (normalized) {
+                "standard", "higher" -> STANDARD
+                "exhigh" -> HIGH
+                "lossless" -> LOSSLESS
+                "hires", "jyeffect", "sky", "jymaster" -> HI_RES
+                else -> null
+            }
+
+            if (parsed != null) {
+                return if (isKnownLossy && parsed.isLosslessOrHigher) HIGH else parsed
+            }
+            if (isKnownLossy && requested.isLosslessOrHigher) return HIGH
+            if (normalized.isNotEmpty() && requested.isLosslessOrHigher) return HIGH
+            return requested
+        }
+    }
 }
 
 data class PlaybackStream(
@@ -94,8 +129,15 @@ data class PlaybackStream(
     val fileExtension: String? = null,
     val byteCount: Long? = null,
     val checksum: String? = null,
+    val isAccompaniment: Boolean = false,
 ) {
-    val contentVersion: String? get() = checksum?.let { "${quality.wireValue}:$it" }
+    val contentVersion: String?
+        get() = if (isAccompaniment) {
+            if (checksum != null) "accompany:${quality.wireValue}:$checksum"
+            else "accompany:${quality.wireValue}"
+        } else {
+            checksum?.let { "${quality.wireValue}:$it" }
+        }
 }
 
 data class Album(

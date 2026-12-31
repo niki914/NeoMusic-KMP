@@ -149,8 +149,7 @@ class OnlineAudioCacheStore(
     suspend fun cachedFilePath(ownerId: Long, trackId: Long, stream: PlaybackStream): String? {
         if (!currentState.limit.isEnabled) return null
         val ext = fileExtension(stream) ?: return null
-        val key = cacheKey(trackId, stream.quality, stream.contentVersion)
-        val relativePath = "${diskOps.audioDir(ownerId)}/$key.$ext"
+        val relativePath = destinationRelativePath(ownerId, trackId, stream, ext)
         return withContext(ioDispatcher) {
             val fileStat = fs.stat(relativePath) ?: return@withContext null
             if (!fileStat.isRegularFile || fileStat.size <= 0L) return@withContext null
@@ -160,6 +159,24 @@ class OnlineAudioCacheStore(
             }
             fs.touchModifiedTime(relativePath, clock.nowEpochMillis())
             fs.resolvePath(relativePath)
+        }
+    }
+
+    @Throws(Exception::class)
+    suspend fun cachedAccompanimentFilePath(ownerId: Long, trackId: Long): String? {
+        if (!currentState.limit.isEnabled) return null
+        val audioDir = diskOps.audioDir(ownerId)
+        val baseName = accompanimentFileBaseName(trackId)
+        return withContext(ioDispatcher) {
+            for (ext in ACCOMPANIMENT_PROBE_EXTENSIONS) {
+                val relativePath = "$audioDir/$baseName.$ext"
+                val fileStat = fs.stat(relativePath) ?: continue
+                if (fileStat.isRegularFile && fileStat.size > 0L) {
+                    fs.touchModifiedTime(relativePath, clock.nowEpochMillis())
+                    return@withContext fs.resolvePath(relativePath)
+                }
+            }
+            null
         }
     }
 
@@ -180,10 +197,9 @@ class OnlineAudioCacheStore(
             return OnlineStreamCachePlan(enabled = false, expectedByteCount = expectedBytes)
         }
         val prefetchFullTrack = !isCellular || snapshot.allowsCellular
-        val key = cacheKey(trackId, stream.quality, stream.contentVersion)
         val partialPath = "${diskOps.partialDir(ownerId)}/${uuidGenerator.nextUuid()}.part"
         val targetAudioDir = diskOps.audioDir(ownerId)
-        val targetPath = "$targetAudioDir/$key.$ext"
+        val targetPath = destinationRelativePath(ownerId, trackId, stream, ext)
         val expectedChecksum = stream.checksum
         val planLimitBytes = snapshot.limit.byteLimit
 
@@ -303,12 +319,40 @@ class OnlineAudioCacheStore(
         }
     }
 
+    private fun destinationRelativePath(
+        ownerId: Long,
+        trackId: Long,
+        stream: PlaybackStream,
+        ext: String,
+    ): String {
+        val audioDir = diskOps.audioDir(ownerId)
+        if (stream.isAccompaniment) {
+            return "$audioDir/${accompanimentFileBaseName(trackId)}.$ext"
+        }
+        val key = cacheKey(trackId, stream.quality, stream.contentVersion, isAccompaniment = false)
+        return "$audioDir/$key.$ext"
+    }
+
     companion object {
         const val MAX_SINGLE_FILE_BYTES: Long = 256_000_000L
         private val ALLOWED_EXTENSIONS = setOf("flac", "mp3", "m4a", "aac", "wav")
+        private val ACCOMPANIMENT_PROBE_EXTENSIONS = listOf("m4a", "flac", "mp3", "aac", "wav")
 
-        fun cacheKey(trackId: Long, quality: AudioQuality, contentVersion: String?): String =
-            HashDigest.sha256Hex("$trackId:${contentVersion ?: quality.wireValue}").take(16)
+        fun accompanimentFileBaseName(trackId: Long): String = "${trackId}_accompany"
+
+        fun cacheKey(
+            trackId: Long,
+            quality: AudioQuality,
+            contentVersion: String?,
+            isAccompaniment: Boolean = false,
+        ): String {
+            val raw = if (isAccompaniment) {
+                "$trackId:accompany:${contentVersion ?: quality.wireValue}"
+            } else {
+                "$trackId:${contentVersion ?: quality.wireValue}"
+            }
+            return HashDigest.sha256Hex(raw).take(16)
+        }
 
         fun fileExtension(stream: PlaybackStream): String? {
             val raw = stream.fileExtension?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }

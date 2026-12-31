@@ -15,20 +15,23 @@ struct OnlineBridge {
 
 @MainActor
 final class AppContainer {
+    #if DEBUG && targetEnvironment(simulator)
+    static let shared = DebugLaunchRouter.playbackTestContainer() ?? AppContainer()
+    #else
     static let shared = AppContainer()
+    #endif
 
     let catalog = LibraryCatalog()
     let songLibrary = SongLibrary(songs: [])
     let player = NowPlayingModel(queue: [], currentIndex: 0, isPlaying: false, elapsed: 0)
     let playlistLibrary = PlaylistLibrary(playlists: [
         LibraryPlaylistItem(id: "favorites", title: "喜爱歌曲", artwork: .favorites,
-                            isFavorite: true, isPinned: true, isSystem: true)
+                            isPinned: true, isSystem: true)
     ])
     let downloads = LibraryDownloads()
     let toasts = LibraryToastCenter()
     let pinnedAlbums: LibrarySelectionSet
     let pinnedOrder = PinnedOrderStore()
-    let favoriteAlbums: LibrarySelectionSet
     let favoriteArtists = LibrarySelectionSet(ids: [], key: AppDefaultsKey.favoriteArtists)
     let artistPreferences = LibraryArtistPreferences()
     let deletedAlbums: LibrarySelectionSet
@@ -59,7 +62,6 @@ final class AppContainer {
         self.libraryStoreDirectory = store
         self.backdropPreparer = backdropPreparer
         pinnedAlbums = LibrarySelectionSet(ids: [], key: AppDefaultsKey.pinnedAlbums, defaults: albumDefaults)
-        favoriteAlbums = LibrarySelectionSet(ids: [], key: AppDefaultsKey.favoriteAlbums, defaults: albumDefaults)
         deletedAlbums = LibrarySelectionSet(ids: [], key: AppDefaultsKey.deletedAlbums, defaults: albumDefaults)
         songLibrary.onFavoriteChange = { [weak player] _, _ in
             player?.refreshRemoteFavoriteState()
@@ -77,7 +79,7 @@ final class AppContainer {
     private(set) lazy var runtime = LocalLibraryRuntime(
         documents: documentsDirectory, store: libraryStoreDirectory,
         songLibrary: songLibrary, playlistLibrary: playlistLibrary, player: player,
-        favoriteAlbums: favoriteAlbums, pinnedAlbums: pinnedAlbums, deletedAlbums: deletedAlbums,
+        pinnedAlbums: pinnedAlbums, deletedAlbums: deletedAlbums,
         backdropPreparer: backdropPreparer,
         onLocalSongsApplied: { [artistPreferences, downloads] in
             artistPreferences.registerLocalCredits(in: $0)
@@ -88,7 +90,6 @@ final class AppContainer {
     private(set) lazy var referenceLibrary: PlayerLyricsController = {
         let root = runtime.root
         return PlayerLyricsController(reader: PlayerLyricsStoreAdapter(
-            storageDirectory: AppStoragePaths.lyrics,
             root: root,
             resolveAudioURL: { id in
                 let url = root.appending(path: id)
@@ -109,7 +110,6 @@ enum LocalLibrary {
     static var downloads: LibraryDownloads { shared.downloads }
     static var toasts: LibraryToastCenter { shared.toasts }
     static var pinnedAlbums: LibrarySelectionSet { shared.pinnedAlbums }
-    static var favoriteAlbums: LibrarySelectionSet { shared.favoriteAlbums }
     static var favoriteArtists: LibrarySelectionSet { shared.favoriteArtists }
     static var deletedAlbums: LibrarySelectionSet { shared.deletedAlbums }
     static var referenceLibrary: PlayerLyricsController { shared.referenceLibrary }

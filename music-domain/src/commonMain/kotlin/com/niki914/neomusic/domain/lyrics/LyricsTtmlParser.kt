@@ -37,7 +37,7 @@ object LyricsTtmlParser {
         var begin: Double,
         val end: Double?,
         val words: MutableList<LyricWord> = ArrayList(),
-        val plainFragments: MutableList<String> = ArrayList(),
+        val plainText: StringBuilder = StringBuilder(),
         val translations: MutableList<Pair<String, String>> = ArrayList(),
     )
 
@@ -143,8 +143,8 @@ object LyricsTtmlParser {
             val normalized = text.replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ')
             if (line.words.isNotEmpty() || pendingWhitespace.isNotEmpty()) {
                 pendingWhitespace.append(normalized)
-            } else if (LyricsTimestampParser.trimWhitespace(normalized).isNotEmpty()) {
-                line.plainFragments.add(normalized)
+            } else if (line.plainText.isNotEmpty() || LyricsTimestampParser.trimWhitespace(normalized).isNotEmpty()) {
+                line.plainText.append(normalized)
             }
         }
 
@@ -181,6 +181,10 @@ object LyricsTtmlParser {
                         if (text.isNotEmpty()) {
                             val start = maxOf(0.0, word.begin)
                             val end = maxOf(start, word.end)
+                            if (line.plainText.isNotEmpty()) {
+                                text = line.plainText.toString() + text
+                                line.plainText.setLength(0)
+                            }
                             line.words.add(LyricWord(text, start, end))
                         }
                     }
@@ -215,7 +219,7 @@ object LyricsTtmlParser {
                     buildString { for (w in words) append(w.text) }
                 } else {
                     val fallback = buildString {
-                        for (f in raw.plainFragments) append(f)
+                        append(raw.plainText)
                         for (w in raw.words) append(w.text)
                     }
                     fallback.trim()

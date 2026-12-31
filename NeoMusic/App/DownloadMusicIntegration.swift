@@ -67,8 +67,7 @@ final class DownloadMusicIntegration {
                 self.publishedLocalSourceIDs[path] = songID
             }
             self.importingPaths.insert(path)
-            Task { @MainActor [weak self] in
-                await runtime.importFile(path)
+            runtime.enqueueImport(path) { [weak self] in
                 guard let self else { return }
                 self.importingPaths.remove(path)
                 self.scheduleMetadataPublication(revalidateFiles: true)
@@ -569,6 +568,7 @@ final class DownloadMusicIntegration {
                 subtitle: subtitle,
                 artwork: local?.artwork ?? .missing,
                 route: .album(routeID),
+                isInLibrary: false,
                 addedOrder: LibraryRecentAdditions.addedOrder(for: first.downloadedAt),
                 year: first.metadata.year ?? local?.year,
                 albumBackdrop: local?.artworkBackdrop

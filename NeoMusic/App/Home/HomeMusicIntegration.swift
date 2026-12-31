@@ -173,6 +173,7 @@ import SwiftUI
     @ObservationIgnored private var publishedLikedIDs: Set<Int64> = []
     @ObservationIgnored private var publishedLikedAt: [Int64: Date] = [:]
     var owner: String?
+    @ObservationIgnored private var autoplayAvailable = false
     var effectiveOwnerID: Int64? { account.isLoggingOut ? nil : account.sessionOwnerID }
     var authenticatedOwnerID: Int64? {
         guard !showsLogin, !account.isAuthenticating, account.validationState == .valid,
@@ -193,7 +194,7 @@ import SwiftUI
     @ObservationIgnored var heroPlaylistCovers = HomeFeedPlaylistCovers(session: nil)
     @ObservationIgnored var heroArtwork: [URL: [ArtworkResourceState<Artwork>]] = [:]
     @ObservationIgnored private var retainedArtworkIDs: Set<String> = []
-    @ObservationIgnored var ribbonPaletteTasks: [HomeQuickAction: (remote: URL, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored var ribbonPaletteTasks: [HomeQuickAction: (session: UUID, remote: URL, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var retainedArtworkSession: UUID?
     @ObservationIgnored private var cachedSongsPublishTask: Task<Void, Never>?
     @ObservationIgnored private var cachedSongsGeneration = 0
@@ -266,26 +267,69 @@ import SwiftUI
         heroDeckModel.playSimilarSongs = { [weak self] cardID, songIDs, stationTitle in
             self?.requestSimilarSongsPlayback(cardID: cardID, songIDs: songIDs, stationTitle: stationTitle)
         }
+        player.canRequestHeartRecommendations = { [weak self] in
+            self?.account.home?.canRequestHeartRecommendations == true
+        }
         player.recommendationOwner = { [weak self] song in
             guard let self, let home = account.home, let user = effectiveOwnerID,
-                  self.owner == String(user), !account.isLoggingOut, home.userID == user, home.canRequestHeartRecommendations,
+                  self.owner == String(user), !account.isLoggingOut, home.userID == user, home.canRequestAutoplay,
                   self.resolvedOnlineSongID(song, owner: String(user)) != nil else { return nil }
             return String(user)
         }
-        player.fetchRecommendations = { [weak self] song in
-            guard let self, let home = account.home, let owner = player.recommendationOwner?(song),
-                  let seed = self.resolvedOnlineSongID(song, owner: owner) else { throw CancellationError() }
+        player.fetchRecommendations = { [weak self] request in
+            guard let self, let home = account.home, let owner = player.recommendationOwner?(request.current),
+                  let seed = resolvedOnlineSongID(request.current, owner: owner) else { throw CancellationError() }
             let revision = home.sessionRevision
-            let songs = try await home.heartRecommendations(seedID: seed)
+            let end = request.replacing ? player.autoplayReplacementIndex : player.occurrences.count
+            let excluded = Set(player.occurrences.prefix(end).compactMap { resolvedOnlineSongID($0.song, owner: owner) })
+            let songs: [NeteaseMusicSong]
+            do {
+                switch request.mode {
+                case .heart:
+                    songs = try await home.heartRecommendations(seedID: seed)
+                case .personalFM:
+                    songs = try await home.nextRoamingSongs()
+                case .similarSongs, .similarArtists:
+                    let seedSongIDs = request.seeds.compactMap { resolvedOnlineSongID($0, owner: owner) }
+                    if request.mode == .similarArtists {
+                        var artistIDs = request.seeds.flatMap {
+                            $0.artistReferences.compactMap { CatalogRouteIdentity.parseArtistID($0.id) }
+                        }.filter { $0 > 0 }
+                        if artistIDs.isEmpty, !seedSongIDs.isEmpty {
+                            var cachedByID: [Int64: NeteaseMusicSong] = [:]
+                            for song in home.cachedSongs { cachedByID[song.id] = song }
+                            if let music = account.music {
+                                for song in music.songs.values where cachedByID[song.id] == nil {
+                                    cachedByID[song.id] = song
+                                }
+                            }
+                            artistIDs = seedSongIDs.flatMap { cachedByID[$0]?.artists?.map(\.id) ?? [] }.filter { $0 > 0 }
+                        }
+                        if !artistIDs.isEmpty {
+                            songs = try await home.autoplaySimilarSongs(sourceType: .artist, sourceIDs: artistIDs, excluding: excluded)
+                        } else {
+                            songs = try await home.autoplaySimilarSongs(sourceType: .song, sourceIDs: seedSongIDs, excluding: excluded)
+                        }
+                    } else {
+                        songs = try await home.autoplaySimilarSongs(sourceType: .song, sourceIDs: seedSongIDs, excluding: excluded)
+                    }
+                }
+            } catch NeteaseAccountError.network(let code) {
+                throw URLError(code)
+            } catch NeteaseAccountError.http(let status) where (500...599).contains(status) {
+                throw URLError(.badServerResponse)
+            }
             try Task.checkCancellation()
-            guard account.home === home, revision == home.sessionRevision, player.recommendationOwner?(song) == owner else {
+            guard account.home === home, revision == home.sessionRevision, player.recommendationOwner?(request.current) == owner else {
                 throw CancellationError()
             }
-            return songs.filter { $0.id != seed }.map(mapSong)
+            let fresh = songs.filter { !excluded.contains($0.id) && !$0.unavailable }
+            if !fresh.isEmpty { retainReferencedSongs(adding: fresh) }
+            return fresh.map(mapSong)
         }
         player.onRecommendationsQueued = { [weak self] in self?.publish() }
         player.onRecommendationUnavailable = { [weak container] in
-            container?.toasts.show(.error("暂时无法获取心动推荐，请重试"))
+            container?.toasts.show(.error("暂时无法获取自动连播推荐，请重试"))
         }
         player.replenishQueue = { [weak self] continuation, advance, ended in
             self?.replenishRoaming(continuation: continuation, shouldAdvance: advance, playbackEnded: ended)
@@ -403,6 +447,7 @@ import SwiftUI
             _ = account.isAuthenticating
             _ = account.validationState
             _ = account.music?.userID
+            _ = account.music?.isOffline
             _ = account.music?.likedIDs
             _ = account.music?.likedAt
             _ = account.music?.playlists
@@ -720,7 +765,14 @@ import SwiftUI
         if player.isAutomaticContinuationEnabled {
             let lostPlaylist = account.home?.userID == account.music?.userID
                 && account.home?.userID != nil && account.home?.canRequestHeartRecommendations == false
-            if account.isLoggingOut || lostPlaylist { player.stopAutomaticContinuation() }
+            let mode = (player.pendingRecommendation ?? player.continuation)?.autoplayMode ?? .heart
+            if account.isLoggingOut || (mode == .heart && lostPlaylist) { player.stopAutomaticContinuation() }
+        }
+        let available = !player.recommendationsOffline() && currentOwner != nil && account.home?.canRequestAutoplay == true
+            && (player.autoplayMode != .heart || account.home?.canRequestHeartRecommendations == true)
+        if available != autoplayAvailable {
+            autoplayAvailable = available
+            player.autoplayAvailabilityChanged()
         }
         publishFeed()
         resumePendingActions()

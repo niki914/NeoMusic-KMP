@@ -35,7 +35,7 @@ extension PlaybackAudioBackend {
     }
 
     private func isSelfRepeatTransition(outgoing: PlaybackResource, next: PlaybackResource) -> Bool {
-        if next.disablesAutoMix { return true }
+        if outgoing.disablesAutoMix || next.disablesAutoMix { return true }
         if let a = outgoing.songID, let b = next.songID, a == b { return true }
         if let a = outgoing.entryID, let b = next.entryID, a == b { return true }
         return false
@@ -47,9 +47,13 @@ extension PlaybackAudioBackend {
             discardAutoMix()
             let isSingleLoop = next.disablesAutoMix
                 || (outgoing.entryID != nil && outgoing.entryID == next.entryID)
-            autoMixStatus = isSingleLoop
-                ? "单曲循环时不使用 AutoMix，将完整播放并重头开始。"
-                : "相同曲目连续播放，使用常规衔接。"
+            if outgoing.isSingAlong || next.isSingAlong {
+                autoMixStatus = "跟唱伴奏不使用 AutoMix，使用常规衔接。"
+            } else {
+                autoMixStatus = isSingleLoop
+                    ? "单曲循环时不使用 AutoMix，将完整播放并重头开始。"
+                    : "相同曲目连续播放，使用常规衔接。"
+            }
             emitSnapshot(force: true)
             return
         }
@@ -89,7 +93,7 @@ extension PlaybackAudioBackend {
                     AnalysisInput(id: a, url: currentFile?.url ?? outgoing.url, lease: currentFile),
                     AnalysisInput(id: b, url: nextFile?.url ?? next.url, lease: nextFile), threshold)
                 guard !Task.isCancelled, let self, self.planID == id, !self.isCrossfading, !self.isGaplessArmed else { return }
-                if let elapsed = self.player.currentPlaybackTime, elapsed >= plan.outgoingStartTime {
+                if let elapsed = self.player.enginePlaybackTime ?? self.player.currentPlaybackTime, elapsed >= plan.outgoingStartTime {
                     self.autoMixStatus = "准备完成时已过切入点，使用常规衔接。"
                     self.emitSnapshot(force: true)
                     return
@@ -131,7 +135,8 @@ extension PlaybackAudioBackend {
             return false
         }
         if mixStartHostTime == nil {
-            let remaining = plan.outgoingStartTime - elapsed
+            let engineElapsed = player.enginePlaybackTime ?? elapsed
+            let remaining = plan.outgoingStartTime - engineElapsed
             if remaining > 0.7 { return true }
             guard remaining > 0,
                   (incoming.autoMixDuration ?? 0) > 0,
@@ -265,8 +270,10 @@ extension PlaybackAudioBackend {
             remaining = nil
         }
         guard let remaining, remaining <= 1.5 else { return }
-        if player.localNode == nil, !player.hasExactEndHostTime, remaining > 0.4 {
-            return
+        if player.localNode == nil, !player.hasExactEndHostTime {
+            if incoming.localNode != nil || remaining > 0.4 {
+                return
+            }
         }
         guard let endHostTime = gaplessLatencyAdjustedEndHostTime() else { return }
         gaplessStart = endHostTime
@@ -276,23 +283,24 @@ extension PlaybackAudioBackend {
     }
 
     func updateFade(elapsed: Double?, duration: Double?) {
+        let renderElapsed = player.enginePlaybackTime ?? elapsed
         guard crossfadeEnabled, !graph.autoMixEnabled, preparedResource?.prefersGaplessTransition != true, !isSelfRepeatPrepared,
               isPlaying, !player.isLoading,
-              let elapsed, let duration,
+              let renderElapsed, let duration,
               duration > 2,
               (isCrossfading || preparedResource?.isValid == true), incoming.error == nil,
               let nextDuration = incoming.playbackDuration else { return }
         let overlap = min(crossfadeDuration, max(0, duration - 1), nextDuration / 2)
         guard overlap > 0 else { return }
-        if fadeStart == nil, duration - elapsed <= overlap, duration > elapsed,
-           incoming.isReadyForHandoff(bufferedFor: min(duration - elapsed, 1.5)) {
-            fadeStart = elapsed
+        if fadeStart == nil, duration - renderElapsed <= overlap, duration > renderElapsed,
+           incoming.isReadyForHandoff(bufferedFor: min(duration - renderElapsed, 1.5)) {
+            fadeStart = renderElapsed
             isCrossfading = true
             incoming.volume = 0
             incoming.play()
         }
         guard let start = fadeStart else { return }
-        let fraction = min(1.0, max(0.0, (elapsed - start) / max(0.01, duration - start)))
+        let fraction = min(1.0, max(0.0, (renderElapsed - start) / max(0.01, duration - start)))
         let gains = AutoMixFadeEnvelope.gains(at: fraction)
         player.volume = gains.outgoing
         incoming.volume = gains.incoming
@@ -300,8 +308,15 @@ extension PlaybackAudioBackend {
 
     var canPreloadNetwork: Bool { isPlaying && player.hasPreloadHeadroom }
 
-    var effectivePlaybackRate: Double {
-        guard isPlaying, player.rate > 0 else { return 0 }
+    func effectivePlaybackRate(at elapsed: Double?) -> Double {
+        guard isPlaying, player.rate > 0, let elapsed else { return 0 }
+        // While hardware output is re-initializing after a route switch flush,
+        // hold the lyric clock steady instead of extrapolating ahead and snapping back.
+        guard !graph.spatialOutput.isAwaitingPostRecoveryAdvance else { return 0 }
+        // A running decoder can still be filling the spatial queue. Wait for
+        // audible movement beyond one render slice before extrapolating.
+        let slice = Double(SharedAudioGraph.manualRenderSliceFrames) / SharedAudioGraph.manualRenderSampleRate
+        guard elapsed > player.audibleStart + slice else { return 0 }
         return player.effects?.playbackRate ?? 1
     }
 }
