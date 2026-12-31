@@ -249,6 +249,41 @@ P0 — workers report needed additions instead of editing them.
 - **Exit**: real-device checklist — play/pause/seek, next/prev, queue reorder,
   like toggle persists, lyric line highlight + scroll sync, mini↔full transitions.
 
+### P4 II — Player UI Fidelity Recovery (Lesson & Guardrail for P5/P6)
+- **Why P4 II exists (permanent warning)**: The initial P4 pass drifted from
+  "copy Cirro UI and subtract" into "rewrite from summary" — shrinking
+  `PlayerScreen.kt` (2,221 → 829 LOC), `MiniPlayer.kt` (330 → 143 LOC), and
+  `QueuePanel.kt` (934 → 403 LOC), dropping Material 3 Expressive `PlayerControls`,
+  moving Sing into the 3-icon bottom bar, and replacing `PlayerExpansion.kt`
+  shared-element container transform with a crude `alpha + translationY` fade.
+  Static review then mistakenly deleted W2's copied `PlayerExpansion.kt` /
+  `PlayerUnderlay.kt` / `PlayerCoverCrossfade.kt` as "dead code", and real-device
+  visual verification was skipped.
+- **Binding Copy-First UI Guardrail (applies to P4 II, P5, P6, P7)**:
+  1. **Subtract, never rewrite**: Every Cirro UI screen/animation/control file
+     MUST start from `git show 094f8660dbaea17f3039679d564c9be123cbaa16:<path>`
+     and strip ONLY the explicit non-scope whitelist (MV, Vinyl, ListenTogether,
+     Koin, `CirroBackend`, Sing ONNX, unported P6 sheets). Preserve layout,
+     default styles, spring curves, `GraphicsLayer` transitions, and gesture math.
+  2. **Fidelity check in Review**: Every UI phase review MUST diff against the
+     pinned Cirro reference files for default styles, layout structure, and
+     transition pipelines — never delete a copied Cirro animation/visual file as
+     "dead code" without verifying why the caller failed to wire it.
+  3. **Real-device visual parity gate**: No UI phase is marked Done without
+     installing on a real device with realistic cover art + lyrics and visually
+     verifying against Cirro.
+- **Scope**: Keep P4's verified vendoring, `pearmesh/`, `palette/`, `lyrics/ui`
+  engine, pure-Kotlin 2048-pt FFT, `KmpLyricsRepository`, and `PlayerLikeViewModel`.
+  Rebuild the player UI shell (`PlayerExpansion`, `PlayerUnderlay`,
+  `PlayerPalettePresentation`, `PlayerCoverCrossfade`, `PlayerArtwork`,
+  `MiniPlayer`, `PlayerScreen`/`PlayerLayer`, `PlayerControls`, `PlayerSingControl`,
+  `QueuePanel`, `PlayerAudioOutput`, `LyricsPanel` wiring, `PlayerHostShell`)
+  directly from Cirro `094f8660`.
+- **Exit**: Real-device visual & gesture parity confirmed against Cirro (container
+  transform expand/collapse, Expressive default transport controls, 3-icon bottom
+  bar, floating lyrics Sing placeholder, PearMesh fluid background with real cover,
+  synced lyrics + queue reorder).
+
 ### P5 — Browse group A: Home + Search (~4k LOC)
 - Scope: `home/`, `search/` packages only. One home (iOS-aligned structure:
   recommend feed, charts, new releases from `NeteaseHomeStore` state);
@@ -353,8 +388,10 @@ P0 — workers report needed additions instead of editing them.
 | P1 QR + Android runtime | Done (verified) | `.tmp/cirro-android/P1-SPEC.md` |
 | P2 UI vendoring (2 PRs) | Done (verified) | `.tmp/cirro-android/P2-SPEC.md` |
 | P3 Playback engine | Done (verified) | `.tmp/cirro-android/P3-SPEC.md` |
-| P4 Player UI + lyrics | **Next** | `.tmp/cirro-android/P4-SPEC.md` (pending) |
-| P5 Home + Search | Pending | `.tmp/cirro-android/P5-SPEC.md` (pending) |
+| P4 Player UI + lyrics | Superseded by P4 II (UI rewritten instead of copied from Cirro; backend/FFT/lyrics/vendoring kept) | `.tmp/cirro-android/P4-SPEC.md` |
+| P4 II Player UI Fidelity Recovery | Superseded by P4 III (core shell rebuilt from Cirro, pixel-level gaps audited & closed in P4 III) | `.tmp/cirro-android/P4-II-SPEC.md` |
+| P4 III P4 Scope Audit & Pixel-Level Alignment | Done (verified via build/tests/static review/real-device `4eb221b8`) | `.tmp/cirro-android/P4-III-SPEC.md` |
+| P5 Home + Search | **Next** | `.tmp/cirro-android/P5-SPEC.md` (pending) |
 | P6 Detail + Library + Settings | Pending | `.tmp/cirro-android/P6-SPEC.md` (pending) |
 | P7 Parity completion & cleanup | Pending | `.tmp/cirro-android/P7-SPEC.md` (pending) |
 

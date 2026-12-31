@@ -73,7 +73,15 @@ class PlaybackService : MediaSessionService() {
         serviceScope.launch {
             preferencesStore.volumeBalance.collect { loudness.enabled = it }
         }
-        val player = ExoPlayer.Builder(this, AudioRenderersFactory(this, loudness, outputAccounting))
+        val player = ExoPlayer.Builder(
+            this,
+            AudioRenderersFactory(
+                this,
+                loudness,
+                outputAccounting,
+                extraProcessors = listOf(container.pcmBeatAudioProcessor),
+            ),
+        )
             .setMediaSourceFactory(mediaSourceFactory())
             .setPriorityTaskManager(audioCache.priority)
             .setAudioAttributes(
@@ -119,6 +127,7 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                container.audioAnalysisStore.resetSpectrum()
                 if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED ||
                     countedPlaybackUid != mediaItem?.queueEntryUid
                 ) countedPlaybackUid = null
@@ -144,11 +153,13 @@ class PlaybackService : MediaSessionService() {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
+                    container.audioAnalysisStore.resetSpectrum()
                     countedPlaybackUid = null
                     queueStore.finishPlaybackHistory()
                     sampleListening(player)
                     listening.finish(ListeningEnd.Natural)
                 } else if (playbackState == Player.STATE_IDLE) {
+                    container.audioAnalysisStore.resetSpectrum()
                     sampleListening(player)
                     listening.finish(ListeningEnd.Interrupted)
                 }
@@ -228,9 +239,7 @@ class PlaybackService : MediaSessionService() {
             }
         serviceScope.launch(Dispatchers.IO) {
             try {
-                container.runtime.lyricsGateway.fetchRawLyrics(
-                    song.id, container.credentialStore.read()?.credential,
-                )
+                container.lyricsRepository.prefetch(song)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -274,6 +283,7 @@ class PlaybackService : MediaSessionService() {
         listening.finish(ListeningEnd.Interrupted)
         container.queueStore.finishPlaybackHistory()
         nextTrackPreloader.cancel()
+        container.audioAnalysisStore.resetSpectrum()
         container.audioCache.setPlayingSong(null)
         container.audioCache.setNextSong(null)
         serviceScope.cancel()

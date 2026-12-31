@@ -3,14 +3,20 @@ package com.niki914.neomusic.app
 import android.content.Context
 import com.niki914.neomusic.android.AndroidCredentialStore
 import com.niki914.neomusic.android.NeoMusicAndroidRuntime
+import com.niki914.neomusic.data.PlayQueueStore
 import com.niki914.neomusic.data.PlaybackPreferencesStore
 import com.niki914.neomusic.data.PlaybackStore
-import com.niki914.neomusic.data.PlayQueueStore
+import com.niki914.neomusic.data.PlayerUiPreferences
+import com.niki914.neomusic.lyrics.data.KmpLyricsRepository
+import com.niki914.neomusic.playback.AudioAnalysisStore
 import com.niki914.neomusic.playback.KmpInfiniteContinuationSource
 import com.niki914.neomusic.playback.KmpPlaybackReportBridge
 import com.niki914.neomusic.playback.KmpSongStreamResolver
+import com.niki914.neomusic.playback.PcmBeatAudioProcessor
 import com.niki914.neomusic.playback.PlaybackAudioCache
 import com.niki914.neomusic.playback.PlaybackConnection
+import com.niki914.neomusic.playback.PlayerLikeViewModel
+import com.niki914.neomusic.playback.PlayerUiController
 import com.niki914.neomusic.playback.SleepTimer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -38,6 +44,23 @@ class AppContainer private constructor(context: Context) {
     val preferencesStore: PlaybackPreferencesStore =
         PlaybackPreferencesStore(runtime.musicStore.state, appScope)
 
+    val playerUiPreferences: PlayerUiPreferences = PlayerUiPreferences(appContext)
+
+    val playerUiController: PlayerUiController = PlayerUiController()
+
+    val audioAnalysisStore: AudioAnalysisStore = AudioAnalysisStore()
+
+    val pcmBeatAudioProcessor: PcmBeatAudioProcessor = PcmBeatAudioProcessor(audioAnalysisStore)
+
+    val lyricsRepository: KmpLyricsRepository = KmpLyricsRepository(
+        lyricsGateway = runtime.lyricsGateway,
+        resolveWithFallback = { id, base, translation ->
+            runtime.resolveLyricsWithFallback(id, base, translation)
+        },
+        credentialProvider = { credentialStore.read()?.credential },
+        scope = appScope,
+    )
+
     internal val audioCache: PlaybackAudioCache = PlaybackAudioCache(
         appContext,
         appScope,
@@ -63,13 +86,20 @@ class AppContainer private constructor(context: Context) {
         runtime.accountStore,
     )
 
+    val playerLikeViewModel: PlayerLikeViewModel = PlayerLikeViewModel(
+        musicStore = runtime.musicStore,
+        accountStore = runtime.accountStore,
+        connection = playbackConnection,
+        scope = appScope,
+    )
+
     init {
         appScope.launch {
             try {
                 runtime.accountStore.restore()
             } catch (cancellation: CancellationException) {
                 throw cancellation
-            } catch (_: Exception) {
+            } catch (_: Exception) { // githooks:ignore bare-catch
             }
         }
     }
