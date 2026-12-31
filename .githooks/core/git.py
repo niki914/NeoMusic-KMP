@@ -41,6 +41,7 @@ DEFAULT_EXCLUDE_PREFIXES = (
     "androidApp/src/main/java/com/kyant/shapes/",
     "androidApp/src/main/java/com/nevoit/kinetic/",
     "androidApp/src/main/java/com/nevoit/material/",
+    "androidApp/src/main/java/sh/calvin/reorderable/",
 )
 
 
