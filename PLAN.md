@@ -352,8 +352,8 @@ P0 — workers report needed additions instead of editing them.
 | P0 Contracts & scaffold | Done (verified) | `.tmp/cirro-android/P0-SPEC.md` |
 | P1 QR + Android runtime | Done (verified) | `.tmp/cirro-android/P1-SPEC.md` |
 | P2 UI vendoring (2 PRs) | Done (verified) | `.tmp/cirro-android/P2-SPEC.md` |
-| P3 Playback engine | **Next** | `.tmp/cirro-android/P3-SPEC.md` (pending) |
-| P4 Player UI + lyrics | Pending | `.tmp/cirro-android/P4-SPEC.md` (pending) |
+| P3 Playback engine | Done (verified) | `.tmp/cirro-android/P3-SPEC.md` |
+| P4 Player UI + lyrics | **Next** | `.tmp/cirro-android/P4-SPEC.md` (pending) |
 | P5 Home + Search | Pending | `.tmp/cirro-android/P5-SPEC.md` (pending) |
 | P6 Detail + Library + Settings | Pending | `.tmp/cirro-android/P6-SPEC.md` (pending) |
 | P7 Parity completion & cleanup | Pending | `.tmp/cirro-android/P7-SPEC.md` (pending) |
