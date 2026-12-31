@@ -22,8 +22,10 @@
     private var scheduleGeneration = 0
     private var lastRenderedFrame: AVAudioFramePosition = 0
     private var manualStartEngineSample: AVAudioFramePosition?
+    private var manualStartCallEngineSample: AVAudioFramePosition?
     private var playerTimeOffsetFrames: AVAudioFramePosition?
     private var usesExplicitScheduledStart = false
+    private var isPrimingClock = false
     private var observedNodeClock: (nodeSample: AVAudioFramePosition, engineSample: AVAudioFramePosition, rate: Double, generation: UInt64)?
 
     var volume: Float = 1 {
@@ -52,6 +54,13 @@
         return graph.withEngineLock {
             playerNode.lastRenderTime?.isSampleTimeValid == true
         }
+    }
+
+    var needsManualRenderClockObservation: Bool {
+        guard graph.engine.isInManualRenderingMode else { return false }
+        let engineRate = max(1, graph.engine.manualRenderingFormat.sampleRate)
+        guard abs(sampleRate - engineRate) >= 1 else { return false }
+        return !hasObservedManualRenderClock
     }
 
     private func snapshotObservedClockLocked() {
@@ -98,23 +107,39 @@
         guard playerTime.sampleTime >= 0 else {
             return (anchoredFrame, engineSample)
         }
-        if !usesExplicitScheduledStart, let startEngineSample = manualStartEngineSample {
-            if engineSample <= startEngineSample {
+        if let startEngineSample = manualStartEngineSample {
+            let usingCallStart = usesExplicitScheduledStart
+                && manualStartCallEngineSample != nil
+                && engineSample <= startEngineSample
+            let effectiveStartEngineSample = usingCallStart
+                ? manualStartCallEngineSample!
+                : startEngineSample
+            if engineSample <= effectiveStartEngineSample {
                 return (anchoredFrame, engineSample)
             }
             if playerTimeOffsetFrames == nil {
                 let engineRate = max(1, graph.engine.manualRenderingFormat.sampleRate)
                 let rateScale = Double(effects?.playbackRate ?? 1)
-                let elapsedEngine = engineSample - startEngineSample
+                let elapsedEngine = engineSample - effectiveStartEngineSample
                 let expectedPlayerFrames = AVAudioFramePosition(
                     (Double(elapsedEngine) * (sampleRate / engineRate) * rateScale).rounded()
                 )
-                playerTimeOffsetFrames = playerTime.sampleTime - expectedPlayerFrames
+                let rawOffset = playerTime.sampleTime - expectedPlayerFrames
+                let oneSliceFrames = AVAudioFramePosition(
+                    (Double(SharedAudioGraph.manualRenderSliceFrames) * (sampleRate / engineRate) * rateScale).rounded()
+                )
+                if !usesExplicitScheduledStart {
+                    playerTimeOffsetFrames = rawOffset
+                } else if usingCallStart {
+                    // Only cancel positive bias from a start accidentally placed in the past;
+                    // never latch a negative offset when a scheduled start triggers slightly early.
+                    playerTimeOffsetFrames = rawOffset > oneSliceFrames ? rawOffset : 0
+                } else {
+                    playerTimeOffsetFrames = abs(rawOffset) > oneSliceFrames ? rawOffset : 0
+                }
             }
         }
-        let calibratedPlayerFrames = usesExplicitScheduledStart
-            ? playerTime.sampleTime
-            : (playerTime.sampleTime - (playerTimeOffsetFrames ?? 0))
+        let calibratedPlayerFrames = playerTime.sampleTime - (playerTimeOffsetFrames ?? 0)
         guard calibratedPlayerFrames >= 0 else { return (anchoredFrame, engineSample) }
         let clampedAdvance = min(totalFrames - anchoredFrame, calibratedPlayerFrames)
         return (anchoredFrame + clampedAdvance, engineSample)
@@ -180,7 +205,56 @@
         let clamped = Self.clampedSeconds(initialPosition, duration: Double(totalFrames) / sampleRate)
         anchoredFrame = AVAudioFramePosition((clamped * sampleRate).rounded())
         pausedTime = clamped
-        scheduleFrom(frame: anchoredFrame, startPlaying: false)
+        if totalFrames > 0, anchoredFrame < totalFrames, primeManualRenderClockIfNeeded() {
+            lastRenderedFrame = anchoredFrame
+            needsReschedule = true
+        } else {
+            scheduleFrom(frame: anchoredFrame, startPlaying: false)
+        }
+    }
+
+    /// Plays an empty node (zero scheduled segments -> pure silence) so CoreAudio populates
+    /// `playerNode.lastRenderTime` with this mixer input bus's true sample clock before a future
+    /// gapless or AutoMix start is scheduled.
+    private func primeManualRenderClockIfNeeded() -> Bool {
+        guard graph.engine.isInManualRenderingMode else { return false }
+        let engineRate = max(1, graph.engine.manualRenderingFormat.sampleRate)
+        guard abs(sampleRate - engineRate) >= 1 else { return false }
+        return graph.withEngineLock {
+            guard graph.engine.isRunning else { return false }
+            if #available(iOS 27.0, *) {
+                do { try playerNode.playAudio(at: nil) } catch { return false }
+            } else {
+                playerNode.play(at: nil)
+            }
+            isPrimingClock = true
+            return true
+        }
+    }
+
+    /// Lazily primes an idle non-48kHz node whose mixer bus clock has not yet been observed
+    /// (e.g. preloaded before the engine started, or reset by a route/AutoMix reconfiguration).
+    /// Flushes any pre-scheduled segments before playing silence so no audio can leak prematurely.
+    @discardableResult
+    func ensureManualRenderClockPrimed() -> Bool {
+        guard !isPlayingState, !wantsPlayback, !isPrimingClock,
+              needsManualRenderClockObservation,
+              totalFrames > 0, anchoredFrame < totalFrames,
+              graph.engine.isRunning
+        else { return isPrimingClock }
+        scheduleGeneration &+= 1
+        return graph.withEngineLock {
+            guard graph.engine.isRunning else { return false }
+            playerNode.stop()
+            needsReschedule = true
+            if #available(iOS 27.0, *) {
+                do { try playerNode.playAudio(at: nil) } catch { return false }
+            } else {
+                playerNode.play(at: nil)
+            }
+            isPrimingClock = true
+            return true
+        }
     }
 
     func play(atHostTime hostTime: UInt64? = nil) {
@@ -234,10 +308,16 @@
         let current = position ?? currentTime
         graph.withEngineLock {
             snapshotObservedClockLocked()
-            playerNode.pause()
+            if isPrimingClock {
+                playerNode.stop()
+            } else {
+                playerNode.pause()
+            }
         }
         isPlayingState = false
+        isPrimingClock = false
         manualStartEngineSample = nil
+        manualStartCallEngineSample = nil
         playerTimeOffsetFrames = nil
         usesExplicitScheduledStart = false
         if let current {
@@ -277,11 +357,16 @@
 
     func suspendForGraphReconfiguration() {
         let position = currentTime ?? 0
-        if isPlayingState {
+        if isPlayingState || isPrimingClock {
             graph.withEngineLock {
-                playerNode.pause()
+                if isPrimingClock {
+                    playerNode.stop()
+                } else {
+                    playerNode.pause()
+                }
             }
             isPlayingState = false
+            isPrimingClock = false
         }
         needsReschedule = true
         pausedTime = position
@@ -328,7 +413,9 @@
         scheduleGeneration &+= 1
         wantsPlayback = false
         isPlayingState = false
+        isPrimingClock = false
         manualStartEngineSample = nil
+        manualStartCallEngineSample = nil
         playerTimeOffsetFrames = nil
         usesExplicitScheduledStart = false
         observedNodeClock = nil
@@ -349,19 +436,21 @@
     ) {
         scheduleGeneration &+= 1
         let generation = scheduleGeneration
-        // The initial schedule has no previous segments to flush.
+        // The initial schedule has no previous segments to flush unless the node was priming its clock.
         // Snapshot the bus clock before `playerNode.stop()` clears `lastRenderTime`.
-        if generation != 1 {
+        if generation != 1 || isPrimingClock {
             graph.withEngineLock {
                 snapshotObservedClockLocked()
                 playerNode.stop()
             }
             isPlayingState = false
+            isPrimingClock = false
         }
         anchoredFrame = min(max(0, frame), totalFrames)
         audibleStart = preservingAudibleStart ?? (Double(anchoredFrame) / sampleRate)
         lastRenderedFrame = anchoredFrame
         manualStartEngineSample = nil
+        manualStartCallEngineSample = nil
         playerTimeOffsetFrames = nil
         usesExplicitScheduledStart = false
         finished = false
@@ -420,6 +509,7 @@
             let wasPlaying = isPlayingState
             try graph.withEngineLock {
                 snapshotObservedClockLocked()
+                let callEngineSample = graph.engine.isInManualRenderingMode ? graph.engine.manualRenderingSampleTime : nil
                 let (startTime, startEngineSample, isExplicitFutureStart) = resolveStartTime(forHostTime: hostTime)
                 if #available(iOS 27.0, *) {
                     try playerNode.playAudio(at: startTime)
@@ -428,6 +518,7 @@
                 }
                 if (!wasPlaying || manualStartEngineSample == nil), let startEngineSample {
                     manualStartEngineSample = startEngineSample
+                    manualStartCallEngineSample = callEngineSample
                     playerTimeOffsetFrames = nil
                     usesExplicitScheduledStart = isExplicitFutureStart
                 }
@@ -471,13 +562,13 @@
         if abs(sampleRate - engineRate) < 1 && abs(rateScale - 1) < 0.0001 {
             return targetEngineSample
         }
-        // Without an observed `lastRenderTime`, a newly attached non-48kHz mixer input bus may
-        // start its clock at `currentEngineSample * (sampleRate / engineRate)` (e.g., 44.1kHz
-        // alongside an active 44.1kHz track) or at `currentEngineSample` (fresh >48kHz Hi-Res bus).
-        // Anchoring to `min(currentEngineSample, scaledCurrent)` prevents scheduling tens of
-        // seconds into the future and producing prolonged silence.
+        // Without an observed `lastRenderTime`, a newly attached non-48kHz mixer input bus starts
+        // at `currentEngineSample` on a fresh bus, or `scaledCurrent` when sharing a rate-matched
+        // mixer domain. For immediate starts, `min(currentEngineSample, scaledCurrent)` guarantees
+        // slice-1 audio while `currentManualRenderPositionLocked` cancels any offset; for future
+        // starts, anchoring to `currentEngineSample` avoids placing a 44.1kHz start far in the past.
         let scaledCurrent = AVAudioFramePosition((Double(currentEngineSample) * (sampleRate / engineRate)).rounded())
-        let baseNodeSample = min(currentEngineSample, scaledCurrent)
+        let baseNodeSample = isFutureSchedule ? currentEngineSample : min(currentEngineSample, scaledCurrent)
         let deltaEngine = targetEngineSample - currentEngineSample
         let deltaNode = AVAudioFramePosition((Double(deltaEngine) * (sampleRate / engineRate) * rateScale).rounded())
         return baseNodeSample + deltaNode
