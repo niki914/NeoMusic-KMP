@@ -4,14 +4,17 @@ import com.niki914.neomusic.lyrics.ui.profile.*
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.LayoutDirection
+import java.lang.ref.SoftReference
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -152,18 +155,122 @@ private fun mergeShapedUnits(units: List<ProfileTextUnit>, begin: Int, end: Int)
     )
 }
 
+private data class InkCutCacheKey(
+    val text: String,
+    val style: TextStyle,
+    val density: Float,
+    val fontScale: Float,
+    val adjustInkCuts: Boolean,
+    val cutCount: Int,
+)
+
+private class InkCutCacheEntry(
+    val cuts: FloatArray,
+    val lower: FloatArray?,
+    val upper: FloatArray?,
+    val result: FloatArray,
+)
+
+private object InkCutCache {
+    private const val MaxEntries = 512
+    private val map = object : LinkedHashMap<InkCutCacheKey, InkCutCacheEntry>(64, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<InkCutCacheKey, InkCutCacheEntry>,
+        ) = size > MaxEntries
+    }
+
+    @Synchronized // githooks:ignore monitor-lock
+    fun get(
+        key: InkCutCacheKey,
+        cuts: FloatArray,
+        lower: FloatArray?,
+        upper: FloatArray?,
+    ): FloatArray? {
+        val entry = map[key] ?: return null
+        val boundsMatch = if (key.adjustInkCuts) {
+            entry.lower != null && entry.upper != null &&
+                lower != null && upper != null &&
+                entry.lower.contentEquals(lower) && entry.upper.contentEquals(upper)
+        } else true
+        return if (boundsMatch && entry.cuts.contentEquals(cuts)) entry.result.copyOf() else null
+    }
+
+    @Synchronized // githooks:ignore monitor-lock
+    fun put(
+        key: InkCutCacheKey,
+        cuts: FloatArray,
+        lower: FloatArray?,
+        upper: FloatArray?,
+        result: FloatArray,
+    ) {
+        map[key] = InkCutCacheEntry(
+            cuts = cuts.copyOf(),
+            lower = lower?.copyOf(),
+            upper = upper?.copyOf(),
+            result = result.copyOf(),
+        )
+    }
+}
+
+private const val MaxRetainedScratchWidth = 1536
+private const val MaxRetainedScratchHeight = 320
+
+private class InkCutScratch {
+    var pixels = IntArray(0)
+    var columns = ByteArray(0)
+    var bitmap: ImageBitmap? = null
+    var canvas: Canvas? = null
+    val drawScope = CanvasDrawScope()
+}
+
+private val inkCutScratch = ThreadLocal<SoftReference<InkCutScratch>?>()
+
+private fun acquireInkCutScratch(): InkCutScratch =
+    inkCutScratch.get()?.get() ?: InkCutScratch().also { inkCutScratch.set(SoftReference(it)) }
+
 private fun clearInkCuts(
     layout: TextLayoutResult, cuts: FloatArray, lower: FloatArray?, upper: FloatArray?,
 ): FloatArray {
     val clear = cuts.copyOf()
     if (clear.none { it.isFinite() }) return clear
 
+    val adjustInkCuts = lower != null && upper != null
+    val cacheKey = InkCutCacheKey(
+        text = layout.layoutInput.text.text,
+        style = layout.layoutInput.style,
+        density = layout.layoutInput.density.density,
+        fontScale = layout.layoutInput.density.fontScale,
+        adjustInkCuts = adjustInkCuts,
+        cutCount = cuts.size,
+    )
+    InkCutCache.get(cacheKey, cuts, lower, upper)?.let { return it }
+
     val tileWidth = minOf(2048, layout.size.width.coerceAtLeast(1))
-    val padding = layout.size.height.coerceAtLeast(1)
-    val horizontalPadding = if (lower != null) padding else 0
+    val verticalPadding = ceil(layout.size.height * 0.25f).toInt().coerceAtLeast(4)
+    val horizontalPadding = if (lower != null) ceil(layout.size.height * 0.5f).toInt().coerceAtLeast(4) else 0
     val scratchWidth = tileWidth + 2 * horizontalPadding
-    val height = layout.size.height + padding * 2
-    val pixels = IntArray(scratchWidth * height)
+    val height = layout.size.height + verticalPadding * 2
+    val neededPixels = scratchWidth * height
+    val retainScratch = scratchWidth <= MaxRetainedScratchWidth && height <= MaxRetainedScratchHeight
+    val scratch = if (retainScratch) acquireInkCutScratch() else InkCutScratch()
+    if (scratch.pixels.size < neededPixels) {
+        scratch.pixels = IntArray(neededPixels)
+    }
+    if (scratch.columns.size < scratchWidth) {
+        scratch.columns = ByteArray(scratchWidth)
+    }
+    var bitmap = scratch.bitmap
+    var canvas = scratch.canvas
+    if (bitmap == null || bitmap.width < scratchWidth || bitmap.height < height) {
+        val newWidth = if (retainScratch) maxOf(scratchWidth, bitmap?.width ?: 0) else scratchWidth
+        val newHeight = if (retainScratch) maxOf(height, bitmap?.height ?: 0) else height
+        bitmap = ImageBitmap(newWidth, newHeight)
+        canvas = Canvas(bitmap)
+        scratch.bitmap = bitmap
+        scratch.canvas = canvas
+    }
+    val pixels = scratch.pixels
+    val columns = scratch.columns
     val tiles = mutableMapOf<Int, MutableList<Int>>()
     for (index in cuts.indices) {
         if (!clear[index].isFinite()) continue
@@ -176,23 +283,39 @@ private fun clearInkCuts(
     }
     for ((tile, indices) in tiles) {
         val origin = tile * tileWidth - horizontalPadding
-        val bitmap = ImageBitmap(scratchWidth, height)
-        CanvasDrawScope().draw(
+        scratch.drawScope.draw(
             layout.layoutInput.density,
             LayoutDirection.Ltr,
-            Canvas(bitmap),
+            canvas!!,
             Size(scratchWidth.toFloat(), height.toFloat()),
         ) {
-            drawText(layout, Color.White, topLeft = Offset(-origin.toFloat(), padding.toFloat()))
+            drawRect(
+                color = Color.Transparent,
+                size = Size(scratchWidth.toFloat(), height.toFloat()),
+                blendMode = BlendMode.Clear,
+            )
+            drawText(layout, Color.White, topLeft = Offset(-origin.toFloat(), verticalPadding.toFloat()))
         }
-        bitmap.readPixels(pixels)
-        val columns = ByteArray(scratchWidth)
+        bitmap.readPixels(
+            buffer = pixels,
+            startX = 0,
+            startY = 0,
+            width = scratchWidth,
+            height = height,
+            bufferOffset = 0,
+            stride = scratchWidth,
+        )
+        columns.fill(0, 0, scratchWidth)
         fun emptyColumn(x: Int): Boolean {
             if (columns[x] == 0.toByte()) {
                 columns[x] = 1
-                for (y in 0 until height) if (pixels[y * scratchWidth + x] ushr 24 != 0) {
-                    columns[x] = 2
-                    break
+                var offset = x
+                for (y in 0 until height) {
+                    if (pixels[offset] ushr 24 != 0) {
+                        columns[x] = 2
+                        break
+                    }
+                    offset += scratchWidth
                 }
             }
             return columns[x] == 1.toByte()
@@ -200,7 +323,6 @@ private fun clearInkCuts(
         for (index in indices) {
             val cut = cuts[index]
             if (lower != null && upper != null) {
-
                 clear[index] = nearestEmptyInkCut(
                     cut, maxOf(lower[index], origin.toFloat()),
                     minOf(upper[index], (origin + scratchWidth - 1).toFloat()),
@@ -208,11 +330,11 @@ private fun clearInkCuts(
                 continue
             }
             val column = floor(cut).toInt() - origin
-
             for (x in maxOf(0, column - 1)..minOf(scratchWidth - 1, column + 1))
                 if (!emptyColumn(x)) { clear[index] = Float.NaN; break }
         }
     }
+    InkCutCache.put(cacheKey, cuts, lower, upper, clear)
     return clear
 }
 

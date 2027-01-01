@@ -42,7 +42,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -104,9 +103,8 @@ import com.niki914.neomusic.lyrics.data.LyricsLoadState
 import com.niki914.neomusic.lyrics.data.LyricsRepository
 import com.niki914.neomusic.lyrics.model.Lyrics
 import com.niki914.neomusic.lyrics.ui.LyricsPanel
+import com.niki914.neomusic.lyrics.ui.internal.preparation.LyricsLayoutCache
 import com.niki914.neomusic.lyrics.ui.composable.lyrics.LyricsAnchor
-import com.niki914.neomusic.lyrics.ui.internal.rendering.LocalLyricsRenderCache
-import com.niki914.neomusic.lyrics.ui.internal.rendering.LyricsRenderCache
 import com.niki914.neomusic.playback.backdrop.NowPlayingArtworkBackdrop
 import com.niki914.neomusic.ui.BarToneDark
 import com.niki914.neomusic.ui.BarToneLight
@@ -416,9 +414,13 @@ private fun PlayerOverlay(
                 explicit = song.explicit,
             )
     }
-    val lyricsState by remember(lyricsSong) {
-        lyricsRepository.observe(lyricsSong)
-    }.collectAsState(initial = LyricsLoadState.Idle)
+    // WHY: Flow.collectAsState uses produceState without keying its internal MutableState, so without key(lyricsSong.id) the previous song's Ready(lyricsA) leaks into frame 1 of song B and deadlocks lyricsCompositionAllowed when lyrics swaps A -> B while hasLyrics stays true
+    val lyricsFlow = remember(lyricsSong) { lyricsRepository.observe(lyricsSong) }
+    val lyricsState by key(lyricsSong.id) {
+        lyricsFlow.collectAsState(
+            initial = (lyricsFlow as? StateFlow<LyricsLoadState>)?.value ?: LyricsLoadState.Idle,
+        )
+    }
     val lyricsResult: Result<Lyrics>? = when (val loadState = lyricsState) {
         is LyricsLoadState.Ready -> Result.success(loadState.lyrics)
         is LyricsLoadState.Error -> Result.failure(Exception(loadState.message))
@@ -448,10 +450,12 @@ private fun PlayerOverlay(
             singPosition.value = overlay.localPositionOf(anchor, Offset.Zero)
         }
     }
-    val lyricsRenderCache = remember { LyricsRenderCache() }
-    var lyricsWarmed by remember(song.id) { mutableStateOf(false) }
-    val lyricsEnterTogether = remember(song.id, lyricsVisible) {
-        lyricsVisible && lyricsWarmed && hasLyrics
+    var lyricsWarmed by remember(song.id) {
+        mutableStateOf(LyricsLayoutCache.hasWarmEntry(song.id.toString()))
+    }
+    val lyricsEnterTogether = remember(song.id, lyricsVisible, hasLyrics) {
+        val warmedNow = lyricsWarmed || LyricsLayoutCache.hasWarmEntry(song.id.toString())
+        lyricsVisible && warmedNow && hasLyrics
     }
     val lyricsFromCover = remember(song.id, lyricsVisible) { lyricsVisible && !collapsed }
     val lyricsFromColdQueue = remember(song.id, lyricsVisible) {
@@ -504,7 +508,7 @@ private fun PlayerOverlay(
         else snapshotFlow { collapseMeta.value }.first { it < 1f }
         metaCell = collapsed
     }
-    LaunchedEffect(song.id, visiblePanel, hasLyrics) {
+    LaunchedEffect(song.id, visiblePanel, hasLyrics, lyrics) {
         suspend fun exitLyrics() {
             if (!lyricsPresent) return
             animatePlayerPanel(lyricsAlpha, lyricsScale, visible = false)
@@ -609,6 +613,8 @@ private fun PlayerOverlay(
         )
         NowPlayingArtworkBackdrop(
             bitmap = artwork?.bitmap,
+            displayedPaletteState = expansion.backdropPaletteState,
+            elapsedState = expansion.backdropElapsedState,
             lyricsMix = if (lyricsPanelState.showLyrics) 1f else 0f,
             onFrameReady = onBackgroundReady,
             modifier = Modifier.fillMaxSize(),
@@ -644,9 +650,8 @@ private fun PlayerOverlay(
                     content = {
                         Box(Modifier.fillMaxSize()) {
                             if (lyricsVisible || lyricsPresent) {
-                                if (hasLyrics && lyrics != null && lyricsCompositionAllowed) CompositionLocalProvider(
-                                    LocalLyricsRenderCache provides lyricsRenderCache
-                                ) {
+                                // WHY: render cache comes from PlayerHostShell (shell lifetime) so reopening player reuses rasters instead of redoing full-song rasterization
+                                if (hasLyrics && lyrics != null && lyricsCompositionAllowed) {
                                     LyricsPanel(
                                         songId = song.id,
                                         lyrics = lyrics,

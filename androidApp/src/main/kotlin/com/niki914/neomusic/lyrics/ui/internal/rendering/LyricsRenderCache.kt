@@ -9,16 +9,27 @@ import com.niki914.neomusic.lyrics.ui.preparation.PreparedLyrics
 
 internal class LyricsRenderCache {
 
-    private var key: Key? = null
-    private var resources: LyricsRenderResources? = null
+    private companion object {
+        const val MaxEntries = 3
+    }
+
+    private val entries =
+        object : LinkedHashMap<Key, LyricsRenderResources>(8, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<Key, LyricsRenderResources>,
+            ) = size > MaxEntries
+        }
 
     @Synchronized
-    fun get(key: Key): LyricsRenderResources? = resources?.takeIf { key == this.key }
+    fun get(key: Key): LyricsRenderResources? = entries[key]
+
+    @Synchronized
+    fun getOrCreate(key: Key, create: () -> LyricsRenderResources): LyricsRenderResources =
+        entries.getOrPut(key, create)
 
     @Synchronized
     fun put(key: Key, value: LyricsRenderResources) {
-        this.key = key
-        this.resources = value
+        entries[key] = value
     }
 
     internal class Key(

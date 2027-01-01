@@ -8,9 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -34,13 +33,15 @@ private const val UpsampledHeight = 88
 @Composable
 fun NowPlayingArtworkBackdrop(
     bitmap: Bitmap?,
+    displayedPaletteState: MutableState<NowPlayingBackdropPalette>,
+    elapsedState: MutableState<Float>,
     modifier: Modifier = Modifier,
     lyricsMix: Float = 0f,
     animates: Boolean = true,
     onFrameReady: (Boolean) -> Unit = {},
 ) {
-    // WHY: displayedPalette only swaps after extraction finishes, so a track change crossfades old -> new instead of dipping through the grey fallback
-    var displayedPalette by remember { mutableStateOf(NowPlayingBackdropPalette.fallback) }
+    // WHY: displayedPalette only swaps after extraction finishes, so a track change crossfades old -> new instead of dipping through the grey fallback; state is hoisted by caller so it survives overlay disposal (player close/reopen)
+    var displayedPalette by displayedPaletteState
     val currentOnFrameReady by rememberUpdatedState(onFrameReady)
     LaunchedEffect(bitmap) {
         if (bitmap == null) {
@@ -58,7 +59,7 @@ fun NowPlayingArtworkBackdrop(
     )
 
     // WHY: accumulate every vsync so the clock stays accurate, but publish at ~30fps like iOS; only runs while animates
-    var elapsed by remember { mutableFloatStateOf(0f) }
+    var elapsed by elapsedState
     LaunchedEffect(animates) {
         if (!animates) return@LaunchedEffect
         var accumulated = elapsed

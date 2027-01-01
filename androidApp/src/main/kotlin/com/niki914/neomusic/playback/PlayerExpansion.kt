@@ -1,5 +1,6 @@
 package com.niki914.neomusic.playback
 
+import com.niki914.neomusic.playback.backdrop.NowPlayingBackdropPalette
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -91,6 +92,11 @@ class PlayerExpansionState internal constructor(
     internal var expandedArtwork by mutableStateOf<PlayerArtwork?>(null)
     internal var expandedArtworkExpiredCover by mutableStateOf<String?>(null)
     internal val palettePresentation = PlayerPalettePresentation()
+    // WHY: backdrop palette+clock live here (shell lifetime, like artwork/seed) so closing the player to mini and reopening does not reset them to fallback/0
+    internal val backdropPaletteState = mutableStateOf(NowPlayingBackdropPalette.fallback)
+    internal var backdropPalette: NowPlayingBackdropPalette by backdropPaletteState
+    internal val backdropElapsedState = mutableFloatStateOf(0f)
+    internal var backdropElapsed: Float by backdropElapsedState
 
     internal var backgroundReady by mutableStateOf(false)
 

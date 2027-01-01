@@ -1,5 +1,4 @@
 package com.niki914.neomusic.ui
-
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -19,6 +18,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,7 +29,18 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalLocaleList
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.nevoit.material.clip.cornerMaskCover
 import com.nevoit.material.core.component.BottomPopupMenuHost
@@ -40,9 +51,17 @@ import com.nevoit.material.navigation.shape.deviceCornerShape
 import com.nevoit.material.theme.MaterialTheme
 import com.niki914.neomusic.data.PlaybackPreferencesStore
 import com.niki914.neomusic.data.model.Song
+import com.niki914.neomusic.lyrics.data.LyricsLoadState
 import com.niki914.neomusic.lyrics.data.LyricsRepository
+import com.niki914.neomusic.lyrics.ui.composable.lyrics.LyricsTextMeasurerCacheSize
+import com.niki914.neomusic.lyrics.ui.composable.lyrics.rememberDefaultLyricsStyles
+import com.niki914.neomusic.lyrics.ui.internal.layout.LineHorizontalPaddingDp
 import com.niki914.neomusic.lyrics.ui.internal.rendering.LocalLyricsRenderCache
 import com.niki914.neomusic.lyrics.ui.internal.rendering.LyricsRenderCache
+import com.niki914.neomusic.lyrics.ui.internal.rendering.LyricsRenderResources
+import com.niki914.neomusic.lyrics.ui.internal.scene.LyricsLayoutRequest
+import com.niki914.neomusic.lyrics.ui.profile.DefaultLyricsProfiles
+import com.niki914.neomusic.lyrics.ui.toSyncedLyrics
 import com.niki914.neomusic.playback.AudioAnalysisStore
 import com.niki914.neomusic.playback.MiniPlayer
 import com.niki914.neomusic.playback.PlaybackConnection
@@ -54,7 +73,10 @@ import com.niki914.neomusic.playback.PreparePlayerArtwork
 import com.niki914.neomusic.playback.SingController
 import com.niki914.neomusic.playback.SleepTimer
 import com.niki914.neomusic.playback.rememberPlayerExpansionState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.map
@@ -94,6 +116,29 @@ fun PlayerHostShell(
     val hasSong by remember(connection) {
         connection.state.map { it.song != null }.distinctUntilChanged()
     }.collectAsState(initial = connection.state.value.song != null)
+    val lyricsRenderCache = remember { LyricsRenderCache() }
+    // WHY: share style factory with KaraokeLyricsView so prewarm and open-time layout cache keys never drift
+    val warmDensity = LocalDensity.current
+    val warmDirection = LocalLayoutDirection.current
+    val warmFontFamilyResolver = LocalFontFamilyResolver.current
+    val warmLocaleList = LocalLocaleList.current
+    val warmStyles = rememberDefaultLyricsStyles(fontFamily = FontFamily.Default, fontScale = 1f)
+    val warmMeasurer = rememberTextMeasurer(cacheSize = LyricsTextMeasurerCacheSize)
+    val warmLyricsWidthPx = LocalWindowInfo.current.containerSize.width.toFloat() -
+        with(warmDensity) { ((12.dp + LineHorizontalPaddingDp.dp) * 2).toPx() }
+    val latestWarmEnv by rememberUpdatedState(
+        WarmLyricsEnv(
+            measurer = warmMeasurer,
+            fontFamilyResolver = warmFontFamilyResolver,
+            localeList = warmLocaleList,
+            normalStyle = warmStyles.normal,
+            accompanimentStyle = warmStyles.accompaniment,
+            phoneticStyle = warmStyles.phonetic,
+            widthPx = warmLyricsWidthPx,
+            density = warmDensity,
+            direction = warmDirection,
+        ),
+    )
     // WHY: prefetch lyrics on track change even while collapsed in MiniPlayer so opening lyrics hits cache immediately
     LaunchedEffect(connection, lyricsRepository) {
         connection.state
@@ -112,6 +157,12 @@ fun PlayerHostShell(
                         explicit = nowPlaying.explicit,
                     )
                 lyricsRepository.prefetch(song)
+                warmLyrics(
+                    song = song,
+                    repository = lyricsRepository,
+                    renderCache = lyricsRenderCache,
+                    env = latestWarmEnv,
+                )
             }
     }
     var bottomOverlayHeightPx by remember { mutableFloatStateOf(0f) }
@@ -121,8 +172,6 @@ fun PlayerHostShell(
     } else {
         0.dp
     }
-    val lyricsRenderCache = remember { LyricsRenderCache() }
-
     val navigationPageShape = deviceCornerShape()
     val playerExpansion = rememberPlayerExpansionState(
         controller,
@@ -241,4 +290,44 @@ fun PlayerHostShell(
             if (overlayContent != null) { Box(Modifier.fillMaxSize()) { overlayContent() } }
         }
     }
+}
+
+private data class WarmLyricsEnv(
+    val measurer: TextMeasurer,
+    val fontFamilyResolver: FontFamily.Resolver,
+    val localeList: LocaleList,
+    val normalStyle: TextStyle,
+    val accompanimentStyle: TextStyle,
+    val phoneticStyle: TextStyle,
+    val widthPx: Float,
+    val density: Density,
+    val direction: LayoutDirection,
+)
+
+// WHY: after track-change data prefetch, warm layout + initial visible raster window in background so first lyrics open hits cache
+private suspend fun warmLyrics(
+    song: Song,
+    repository: LyricsRepository,
+    renderCache: LyricsRenderCache,
+    env: WarmLyricsEnv,
+) {
+    if (env.widthPx <= 0f) return
+    val state = repository.observe(song).first()
+    val lyrics = (state as? LyricsLoadState.Ready)?.lyrics ?: return
+    if (lyrics.lines.isEmpty()) return
+    val model = withContext(Dispatchers.Default) {
+        lyrics.toSyncedLyrics(song.id, includeTranslation = true)
+    }
+    val prepared = LyricsLayoutRequest(
+        model, DefaultLyricsProfiles, env.measurer, env.normalStyle, env.accompanimentStyle,
+        env.phoneticStyle, env.widthPx, env.density, env.direction, env.fontFamilyResolver,
+        env.localeList,
+    ).prepareAsync()
+    val key = LyricsRenderCache.Key(prepared, Color.White, env.density, env.direction)
+    val resources = withContext(Dispatchers.Default) {
+        renderCache.getOrCreate(key) {
+            LyricsRenderResources(prepared, Color.White, env.density, env.direction)
+        }
+    }
+    resources.prewarmWindowAsync(prepared.lines, centerIndex = 0)
 }
