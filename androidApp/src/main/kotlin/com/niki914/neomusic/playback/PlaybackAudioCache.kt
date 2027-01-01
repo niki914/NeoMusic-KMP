@@ -68,6 +68,23 @@ class KmpSongStreamResolver(
     }
 }
 
+fun interface AccompanimentStreamResolver {
+    suspend fun resolveAccompanimentStream(songId: Long): SongAudio?
+}
+
+class KmpAccompanimentStreamResolver(
+    private val musicStore: NeteaseMusicStore,
+    private val clockMillis: () -> Long = System::currentTimeMillis,
+) : AccompanimentStreamResolver {
+    override suspend fun resolveAccompanimentStream(songId: Long): SongAudio? =
+        musicStore.accompanimentStream(songId)?.toSongAudio(clockMillis())
+}
+
+internal fun accompanimentUri(songId: Long): Uri = Uri.parse("neomusic://accompaniment/$songId")
+
+internal fun isAccompanimentUri(uri: Uri?): Boolean =
+    uri?.scheme == "neomusic" && uri.host == "accompaniment"
+
 @Serializable
 internal data class CachedAudio(
     val key: String,
@@ -77,6 +94,7 @@ internal data class CachedAudio(
     val size: Long,
     val gainDb: Double?,
     val peak: Double?,
+    val accompaniment: Boolean = false,
 )
 
 @OptIn(UnstableApi::class)
@@ -86,6 +104,7 @@ internal class PlaybackAudioCache(
     private val ownerProvider: () -> Long,
     private val preferences: PlaybackPreferencesStore,
     private val streamResolver: SongStreamResolver,
+    private val accompanimentResolver: AccompanimentStreamResolver,
 ) {
     val priority = PriorityTaskManager()
     private val appContext = context.applicationContext
@@ -223,13 +242,26 @@ internal class PlaybackAudioCache(
     private fun resolveStreamBlocking(songId: Long, requested: AudioQuality): SongAudio =
         runBlocking { streamResolver.resolveStream(songId, requested) }
 
-    private fun resolve(songId: Long, requested: AudioQuality, owner: Long, cache: SimpleCache?): CachedAudio {
-        debugOverrides[songId]?.let { audio ->
-            val resource = resource(songId, requested.wire, audio)
-            rememberUrl(resource, audio)
-            return resource
+    private fun resolveAccompanimentBlocking(songId: Long): SongAudio =
+        runBlocking { accompanimentResolver.resolveAccompanimentStream(songId) }
+            ?: throw IOException("跟唱伴奏不可用")
+
+    private fun resolve(
+        songId: Long,
+        requested: AudioQuality,
+        owner: Long,
+        cache: SimpleCache?,
+        accompaniment: Boolean = false,
+    ): CachedAudio {
+        if (!accompaniment) {
+            debugOverrides[songId]?.let { audio ->
+                val resource = resource(songId, requested.wire, audio)
+                rememberUrl(resource, audio)
+                return resource
+            }
         }
-        val requestKey = "$owner:$songId:${requested.wire}"
+        // WHY: accompaniment request/cache keys never collide with the lossless original stream entry
+        val requestKey = if (accompaniment) "accompany:$owner:$songId" else "$owner:$songId:${requested.wire}"
         synchronized(resolutionLocks.computeIfAbsent(requestKey) { Any() }) { // githooks:ignore monitor-lock
             val previous = synchronized(indexLock) { index.requests[requestKey] } // githooks:ignore monitor-lock
                 ?.takeIf { AudioQuality.fromWire(it.level) in AudioQuality.supported }
@@ -241,8 +273,9 @@ internal class PlaybackAudioCache(
                 urls[previous.key]?.valid() == true ||
                     (storedLength > 0 && cache?.isCached(previous.key, 0, storedLength) == true)
                 )) return previous
-            val audio = resolveStreamBlocking(songId, requested)
-            val resource = resource(songId, requested.wire, audio)
+            val audio = if (accompaniment) resolveAccompanimentBlocking(songId)
+                else resolveStreamBlocking(songId, requested)
+            val resource = resource(songId, requested.wire, audio, accompaniment)
             rememberUrl(resource, audio)
             synchronized(indexLock) { // githooks:ignore monitor-lock
                 index = index.copy(requests = index.requests + (requestKey to resource))
@@ -253,12 +286,19 @@ internal class PlaybackAudioCache(
     }
 
     // WHY: continuation reads must stay on the same audio file, so MD5 joins level/type/size/URL path in the cache key
-    private fun resource(songId: Long, requested: String, audio: SongAudio): CachedAudio {
-        val identity = "${audio.level}:${audio.type}:${audio.sizeBytes}:${Uri.parse(audio.url).encodedPath}" +
+    private fun resource(
+        songId: Long,
+        requested: String,
+        audio: SongAudio,
+        accompaniment: Boolean = false,
+    ): CachedAudio {
+        val prefix = if (accompaniment) "accompany:" else ""
+        val identity = "$prefix${audio.level}:${audio.type}:${audio.sizeBytes}:${Uri.parse(audio.url).encodedPath}" +
             audio.md5.takeIf { it.isNotEmpty() }?.let { ":$it" }.orEmpty()
         val digest = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        return CachedAudio("$songId:$digest", songId, requested, audio.level, audio.sizeBytes, audio.gainDb, audio.peak)
+        val key = if (accompaniment) "$songId:accompany:$digest" else "$songId:$digest"
+        return CachedAudio(key, songId, requested, audio.level, audio.sizeBytes, audio.gainDb, audio.peak, accompaniment)
     }
 
     private fun rememberUrl(resource: CachedAudio, audio: SongAudio) {
@@ -270,8 +310,9 @@ internal class PlaybackAudioCache(
         synchronized(resolutionLocks.computeIfAbsent(resource.key) { Any() }) { // githooks:ignore monitor-lock
             urls[resource.key]?.takeIf { it.valid() }?.let { return it.url }
             val requested = AudioQuality.fromWire(resource.requestedQuality) ?: preferences.currentQuality()
-            val audio = resolveStreamBlocking(resource.songId, requested)
-            val updated = resource(resource.songId, resource.requestedQuality, audio)
+            val audio = if (resource.accompaniment) resolveAccompanimentBlocking(resource.songId)
+                else resolveStreamBlocking(resource.songId, requested)
+            val updated = resource(resource.songId, resource.requestedQuality, audio, resource.accompaniment)
             if (updated.key != resource.key) {
                 urls.remove(resource.key)
                 synchronized(indexLock) { // githooks:ignore monitor-lock
@@ -382,7 +423,8 @@ internal class PlaybackAudioCache(
         override fun open(dataSpec: DataSpec): Long {
             val id = dataSpec.uri.lastPathSegment?.toLongOrNull() ?: throw IOException("无法识别的歌曲地址")
             val key = dataSpec.key ?: id.toString()
-            val overrideAudio = debugOverrides[id]
+            val accompaniment = isAccompanimentUri(dataSpec.uri)
+            val overrideAudio = if (accompaniment) null else debugOverrides[id]
             if (overrideAudio != null) {
                 val audio = resource(id, preferences.currentQuality().wire, overrideAudio)
                 rememberUrl(audio, overrideAudio)
@@ -406,8 +448,8 @@ internal class PlaybackAudioCache(
             }
             val cache = awaitStorage()
             this.cache = cache
-            if (entryKey != key || selected == null) {
-                selected = resolve(id, preferences.currentQuality(), owner(), cache)
+            if (entryKey != key || selected == null || selected?.accompaniment != accompaniment) {
+                selected = resolve(id, preferences.currentQuality(), owner(), cache, accompaniment)
                 entryKey = key
             }
             val audio = requireNotNull(selected)

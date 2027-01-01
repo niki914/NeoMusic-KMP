@@ -42,10 +42,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -99,7 +99,6 @@ import com.nevoit.material.core.component.Text
 import com.nevoit.material.core.component.VGap
 import com.nevoit.material.core.layout.VerticalStack
 import com.nevoit.material.core.layout.isScrolledPast
-import com.nevoit.material.core.modifier.smoothGradient
 import com.nevoit.material.navigation.NavigationCaller
 import com.nevoit.material.navigation.navigationCaller
 import com.nevoit.material.navigation.rememberNavigationCaller
@@ -380,8 +379,11 @@ internal fun HomeLargeCard(
             color = Color.White.copy(alpha = 0.92f),
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 8.dp, end = 11.dp)
-                .graphicsLayer { scaleX = 1.2f },
+                .padding(top = 10.dp, end = 14.dp)
+                .graphicsLayer {
+                    scaleX = 1.2f
+                    transformOrigin = TransformOrigin(1f, 0.5f)
+                },
         )
     }
 }
@@ -445,11 +447,12 @@ private fun BoxScope.CardShade() {
             .align(Alignment.BottomStart)
             .fillMaxWidth()
             .height(CardRise * 2f)
-            .smoothGradient(
-                color = Color.Black,
-                start = 0.0f,
-                end = 1.5f,
-                intensity = 0.5f,
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.55f to Color.Black.copy(alpha = 0.28f),
+                    1f to Color.Black.copy(alpha = 0.55f),
+                ),
             ),
     )
 }
@@ -483,7 +486,6 @@ private fun BoxScope.CardTitle(title: HomeCardTitle, failed: Boolean, onRetry: (
     Column(
         modifier = Modifier
             .align(Alignment.BottomStart)
-            .graphicsLayer { blendMode = BlendMode.Plus }
             .fillMaxWidth()
             .padding(horizontal = CardPadding)
             .padding(bottom = CardPadding),
@@ -495,7 +497,7 @@ private fun BoxScope.CardTitle(title: HomeCardTitle, failed: Boolean, onRetry: (
                 if (!failed) Text(
                     text = title.artists.toCredit().ifEmpty { Placeholder },
                     style = MaterialTheme.type.subHeadline,
-                    color = Color.White.copy(alpha = 0.6f),
+                    color = Color.White.copy(alpha = 0.78f),
                     minLines = CreditLines,
                     maxLines = CreditLines,
                     overflow = TextOverflow.Ellipsis,
@@ -510,7 +512,7 @@ private fun BoxScope.CardTitle(title: HomeCardTitle, failed: Boolean, onRetry: (
                 Text(
                     text = title.title,
                     style = MaterialTheme.type.body,
-                    color = Color.White.copy(alpha = 0.8f),
+                    color = Color.White,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -536,7 +538,7 @@ private fun CardSubtitle(text: String) {
     Text(
         text = text,
         style = MaterialTheme.type.subHeadline2,
-        color = Color.White.copy(alpha = 0.4f),
+        color = Color.White.copy(alpha = 0.78f),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
@@ -682,11 +684,10 @@ private fun BoxScope.MemoryPlaylistLabel(card: MemoryHomeCard) {
         Text(
             text = card.artists.toCredit(),
             style = MaterialTheme.type.subHeadline,
-            color = Color.White.copy(alpha = 0.6f),
+            color = Color.White.copy(alpha = 0.78f),
             minLines = CreditLines,
             maxLines = CreditLines,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.graphicsLayer { blendMode = BlendMode.Plus },
         )
     }
 }

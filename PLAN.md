@@ -396,7 +396,7 @@ P0 — workers report needed additions instead of editing them.
 | P6 Detail + Library + Settings | Done (build/tests/guardrails/2-round static review green; real-device logged-out E2E verified on `4eb221b8`, logged-in QR & pixel-polish handoff to P6 II) | `.tmp/cirro-android/P6-SPEC.md` |
 | P6 II P6 Pixel/Interaction Audit & Alignment | Done (build/tests/guardrails/static review green; user real-device accepted) | `.tmp/cirro-android/P6-II-SPEC.md` |
 | P6 III P6 Cross-Platform Parity & Visual/Interaction Polish | Done (build/tests/guardrails/blank-slate review green; user real-device accepted) | `.tmp/cirro-android/P6-III-SPEC.md` |
-| P7 Parity completion & cleanup | Pending | `.tmp/cirro-android/P7-SPEC.md` (pending) |
+| P7 Parity completion & cleanup | Done (verified via build/tests/guardrails/blank-slate review/real-device acceptance) | `.tmp/cirro-android/P7-SPEC.md` |
 
 ---
 

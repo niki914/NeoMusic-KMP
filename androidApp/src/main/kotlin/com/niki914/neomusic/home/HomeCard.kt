@@ -109,10 +109,11 @@ internal fun HomeState.fallbackHeroCards(): List<HomeCard> {
             ),
         )
     }
-    fun addRelease(candidate: HeroReleaseCandidate) {
+    val usedAlbumIds = mutableSetOf<Long>()
+    fun addRelease(candidate: HeroReleaseCandidate): Boolean {
         val resource = candidate.resource
-        val id = resource.numericId?.takeIf { it > 0L } ?: return
-        if (resource.title.isBlank()) return
+        val id = resource.numericId?.takeIf { it > 0L } ?: return false
+        if (resource.title.isBlank() || !usedAlbumIds.add(id)) return false
         cards += entryCard(
             title = resource.title,
             kind = CollectionKind.ALBUM,
@@ -126,14 +127,31 @@ internal fun HomeState.fallbackHeroCards(): List<HomeCard> {
                 )
             ),
         )
+        return true
     }
     val releases = heroReleaseCandidates
     val featured = heroFeaturedPlaylists
-    releases.getOrNull(0)?.let(::addRelease) ?: featured.firstOrNull()?.let(::addPlaylist)
-    releases.getOrNull(1)?.let(::addRelease)
-        ?: featured.firstOrNull { it.numericId !in usedPlaylistIds }?.let(::addPlaylist)
+    if (releases.getOrNull(0)?.let(::addRelease) != true) {
+        featured.firstOrNull()?.let(::addPlaylist)
+    }
+    if (releases.getOrNull(1)?.let(::addRelease) != true) {
+        featured.firstOrNull { it.numericId !in usedPlaylistIds }?.let(::addPlaylist)
+    }
     hotChart?.let(::addPlaylist)
     return cards
+}
+
+internal fun List<HomeCard>.distinctByKindAndId(): List<HomeCard> {
+    val seenCollections = mutableSetOf<Pair<CollectionKind, Long>>()
+    val seenKeys = mutableSetOf<String>()
+    return filter { card ->
+        val action = card.action
+        if (action is HomeCardAction.Collection) {
+            seenCollections.add(action.kind to action.id)
+        } else {
+            seenKeys.add(card.key)
+        }
+    }
 }
 
 internal fun quickActionCard(

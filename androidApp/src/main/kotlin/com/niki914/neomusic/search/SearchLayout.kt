@@ -41,6 +41,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -102,7 +103,6 @@ import com.nevoit.material.core.component.CircleIconButton
 import com.nevoit.material.core.component.Icon
 import com.nevoit.material.core.component.Text
 import com.nevoit.material.core.component.VGap
-import com.nevoit.material.core.layout.isScrolledPast
 import com.nevoit.material.core.layout.rememberNavigationTailPadding
 import com.nevoit.material.core.layout.rememberOverlayScrollIndicatorSpec
 import com.nevoit.material.core.modifier.BlurInputScale
@@ -187,11 +187,6 @@ internal fun SearchLayout(
             withFrameNanos {}
             focusRequester.requestFocus()
             keyboard?.show()
-            if (!fieldFocused) {
-                withFrameNanos {}
-                focusRequester.requestFocus()
-                keyboard?.show()
-            }
         }
     }
     LaunchedEffect(imeVisible) {
@@ -242,7 +237,7 @@ internal fun SearchLayout(
                 focusRequester,
                 { currentSubmit() },
                 modifier,
-                inputEnabled = currentVisible && presentation.active && !imeHidePending,
+                inputEnabled = currentVisible && presentation.active && !idle && !imeHidePending,
                 onFocusChange = { fieldFocused = it },
             )
         }
@@ -301,11 +296,23 @@ internal fun SearchLayout(
     val contentPresent = presentation.active || controlsPresent
     val activeBlurEnabled = blurEnabled && !idle && contentPresent
     val useListBlur = activeBlurEnabled && isListTopBlurSupported()
-    val blurHeight = controlsBottom + 12.dp
+    val blurHeight = controlsBottom + 24.dp
     val pageBackground = MaterialTheme.colors.pageBackground
-    val showTopShade by listState.isScrolledPast(0.dp)
+    val showTopShade by remember(listState, resultOverscroll) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex != 0 ||
+                listState.firstVisibleItemScrollOffset > 0 ||
+                resultOverscroll.visualOffset.y < 0f
+        }
+    }
     val topShadeAlpha = rememberTopShadeAlpha(!idle && contentPresent && showTopShade)
-    val showHomeTopShade by homeState.isScrolledPast(0.dp)
+    val showHomeTopShade by remember(homeState, homeOverscroll) {
+        derivedStateOf {
+            homeState.firstVisibleItemIndex != 0 ||
+                homeState.firstVisibleItemScrollOffset > 0 ||
+                homeOverscroll.visualOffset.y < 0f
+        }
+    }
     val homeTopShadeAlpha = rememberTopShadeAlpha(idle && showHomeTopShade)
     val listBlur = if (idle) {
         Modifier.xiaomiListTopBlur(enabled = blurEnabled) { homeTopShadeAlpha.value }
@@ -439,6 +446,7 @@ internal fun SearchLayout(
                             color = MaterialTheme.colors.pageBackground,
                             alpha = { homeTopShadeAlpha.value * 0.5f },
                             modifier = Modifier.height(TopShadeContentHeight),
+                            fadeStart = 0f,
                         )
                     }
                     if (!idle && contentPresent) {
@@ -527,7 +535,7 @@ private fun SearchField(
         BasicTextField(
             value = presentation.input,
             onValueChange = { presentation.input = it },
-            readOnly = !inputEnabled,
+            enabled = inputEnabled,
             singleLine = true,
             textStyle = MaterialTheme.type.body.copy(color = colors.content),
             cursorBrush = SolidColor(colors.primary),

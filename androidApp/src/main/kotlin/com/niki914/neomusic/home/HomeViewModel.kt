@@ -214,11 +214,11 @@ class HomeViewModel(
 
     private fun project(home: HomeState, account: AccountState): HomeUiState {
         val domainHeroes = home.heroCards
-        val heroes = if (domainHeroes.isEmpty()) {
+        val heroes = (if (domainHeroes.isEmpty()) {
             home.fallbackHeroCards()
         } else {
             domainHeroes.mapNotNull { home.toUiHomeCard(it) }
-        }
+        }).distinctByKindAndId()
         val shelves = buildList<HomeShelfItem> {
             addAll(
                 home.toCirroDisplayBlocks().mapNotNull { block ->

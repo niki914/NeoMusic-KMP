@@ -19,7 +19,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,8 +59,6 @@ import com.nevoit.material.core.animation.LocalContinuousTransitionsEnabled
 import com.nevoit.material.core.component.Icon
 import com.nevoit.material.core.component.NavigationBar
 import com.nevoit.material.core.component.NavigationBarItem
-import com.nevoit.material.core.component.PageHeader
-import com.nevoit.material.core.component.Text
 import com.nevoit.material.core.utility.clearBackground
 import com.nevoit.material.core.utility.rememberColorProducer
 import com.nevoit.material.navigation.CrossfadeNavContainer
@@ -140,14 +138,12 @@ private data class NavItem(
 
 private enum class NavItems(val item: NavItem) {
     Home(NavItem(iconRes = R.drawable.home, label = "主页")),
-    Explore(NavItem(iconRes = R.drawable.square_grid_2x2, label = "探索")),
     Library(NavItem(iconRes = R.drawable.music_note_square_stack, label = "资料库")),
     Search(NavItem(iconRes = R.drawable.magnifyingglass, label = "搜索")),
 }
 
 private enum class MainDestinations {
     Home,
-    Explore,
     Library,
     Search,
 }
@@ -247,6 +243,11 @@ private fun MainAppContent(
     val navigator = rememberNavigator<MainDestination>(MainDestination.Tabs)
     var hostHandle by remember { mutableStateOf<NavigationHostHandle?>(null) }
     var selectedIndex by rememberSaveable { mutableIntStateOf(0) }
+    // WHY: restored indices clamp to the current destinations, so a saved tab index can never index past the last destination
+    val safeSelectedIndex = selectedIndex.coerceIn(MainDestinations.entries.indices)
+    if (safeSelectedIndex != selectedIndex) {
+        SideEffect { selectedIndex = safeSelectedIndex }
+    }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var qrLoginOpen by rememberSaveable { mutableStateOf(false) }
     var descriptionSheetText by rememberSaveable { mutableStateOf<String?>(null) }
@@ -295,6 +296,11 @@ private fun MainAppContent(
     }
     LaunchedEffect(container.playbackConnection) {
         container.playbackConnection.authRequired.collect { qrLoginOpen = true }
+    }
+    LaunchedEffect(container.singController) {
+        container.singController.messages.collect { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
     }
 
     val pagePaletteSeeds = remember { mutableStateMapOf<Long, CoverSeed?>() }
@@ -402,6 +408,7 @@ private fun MainAppContent(
             controller = container.playerUiController,
             analysisStore = container.audioAnalysisStore,
             lyricsRepository = container.lyricsRepository,
+            singController = container.singController,
             sleepTimer = container.sleepTimer,
             preferencesStore = container.preferencesStore,
             uiPreferences = container.playerUiPreferences,
@@ -446,9 +453,9 @@ private fun MainAppContent(
                             label = entry.item.label,
                         )
                     },
-                    selectedIndex = selectedIndex,
+                    selectedIndex = safeSelectedIndex,
                     onSelect = { index ->
-                        val returnToCaller = index == selectedIndex
+                        val returnToCaller = index == safeSelectedIndex
                         selectedIndex = index
                         hostHandle?.closeToRoot(returnToCaller = returnToCaller)
                     },
@@ -584,7 +591,7 @@ private fun MainAppContent(
                     ) {
                         MainTabs(
                             container = container,
-                            selectedIndex = selectedIndex,
+                            selectedIndex = safeSelectedIndex,
                             likeStateFor = likeStateFor,
                             onToggleLike = onToggleSongLike,
                             onAddToPlaylist = { song -> addToPlaylistSong = song },
@@ -898,11 +905,6 @@ private fun BoxScope.MainTabs(
                 onOpenLogin = onOpenLogin,
             )
 
-            MainDestinations.Explore -> PlaceholderTabScreen(
-                title = "探索",
-                subtitle = "该标签页为导航结构占位，当前版本聚焦单首页推荐流",
-            )
-
             MainDestinations.Library -> LibraryRoute(
                 viewModel = container.libraryViewModel,
                 palette = container.coverPalette,
@@ -1002,32 +1004,3 @@ private fun RequestNotificationPermissionOnce() {
     }
 }
 
-@Composable
-private fun PlaceholderTabScreen(
-    title: String,
-    subtitle: String,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colors.pageBackground)
-            .statusBarsPadding(),
-    ) {
-        PageHeader(
-            title = title,
-            modifier = Modifier.padding(top = 60.dp, start = 24.dp, end = 24.dp),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = subtitle,
-                style = MaterialTheme.type.body,
-                color = MaterialTheme.colors.contentVariant,
-            )
-        }
-    }
-}

@@ -5,11 +5,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log // githooks:ignore log-api
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.niki914.neomusic.data.PlaybackPreferencesStore
@@ -51,6 +53,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val PositionTickMs = 500L
@@ -104,7 +109,7 @@ class PlaybackConnection internal constructor(
     private val preferencesStore: PlaybackPreferencesStore,
     private val infiniteSource: KmpInfiniteContinuationSource,
     private val accountStore: NeteaseAccountStore,
-) {
+) : SingPlayback {
 
     private val appContext = context.applicationContext
 
@@ -139,6 +144,9 @@ class PlaybackConnection internal constructor(
 
     private var skippedUnavailable = 0
 
+    @Volatile
+    private var singSwapContinuation: CancellableContinuation<Boolean>? = null
+
     private val listener = object : Player.Listener {
 
         // WHY: controller seekTo dispatches transitions synchronously before the service looper runs, so history archival runs in the same frame here
@@ -164,6 +172,20 @@ class PlaybackConnection internal constructor(
                 retryJob?.cancel()
                 skippedUnavailable = 0
             }
+            val pendingSwap = singSwapContinuation
+            if (pendingSwap != null && pendingSwap.isActive) {
+                when {
+                    player.playbackState == Player.STATE_READY &&
+                        player.currentMediaItem?.isAccompanimentItem() == true -> {
+                        singSwapContinuation = null
+                        pendingSwap.resume(true)
+                    }
+                    player.playbackState == Player.STATE_ENDED -> {
+                        singSwapContinuation = null
+                        pendingSwap.resume(false)
+                    }
+                }
+            }
             updatePlayIntent(player)
             publish(player)
             syncCurrentIndex(player)
@@ -179,6 +201,15 @@ class PlaybackConnection internal constructor(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val cont = singSwapContinuation
+            if (cont != null) {
+                // WHY: SingController owns the swap fallback (rollback + toast); retrying here would fight it, but only while the swap is still pending
+                singSwapContinuation = null
+                if (cont.isActive) {
+                    cont.resume(false)
+                    return
+                }
+            }
             if (error.songUnavailable() != null) {
                 skipUnavailable(error)
                 return
@@ -762,6 +793,73 @@ class PlaybackConnection internal constructor(
         advanceAfterRecommendations = false
         controller?.seekTo(positionMs.coerceAtLeast(0L))
     }
+
+    override fun currentPositionMs(): Long = controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
+
+    override fun playWhenReady(): Boolean = controller?.playWhenReady ?: false
+
+    @OptIn(UnstableApi::class)
+    override suspend fun swapToAccompaniment(
+        songId: Long,
+        positionMs: Long,
+        playWhenReady: Boolean,
+        queueEntryUid: Long?,
+    ): Boolean = withContext(Dispatchers.Main.immediate) {
+        val player = controller ?: return@withContext false
+        val item = player.currentMediaItem ?: return@withContext false
+        if (item.mediaId != songId.toString()) return@withContext false
+        if (queueEntryUid != null && item.queueEntryUid != queueEntryUid) return@withContext false
+        if (player.currentMediaItemIndex !in 0 until player.mediaItemCount) return@withContext false
+        val accompaniment = item.buildUpon()
+            .setUri(accompanimentUri(songId))
+            .setCustomCacheKey(accompanimentCacheKey(item, songId))
+            .build()
+        suspendCancellableCoroutine { continuation ->
+            singSwapContinuation = continuation
+            continuation.invokeOnCancellation {
+                if (singSwapContinuation === continuation) singSwapContinuation = null
+            }
+            // WHY: registration and replace stay in one main-thread turn so no stale READY event can complete the swap
+            player.replaceMediaItem(player.currentMediaItemIndex, accompaniment)
+            player.seekTo(player.currentMediaItemIndex, positionMs.coerceAtLeast(0L))
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            if (playWhenReady) player.play() else player.pause()
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    override fun swapToOriginal(
+        songId: Long,
+        positionMs: Long,
+        playWhenReady: Boolean,
+        queueEntryUid: Long?,
+    ) {
+        scope.launch(Dispatchers.Main.immediate) {
+            val player = controller ?: return@launch
+            val item = player.currentMediaItem ?: return@launch
+            if (item.mediaId != songId.toString()) return@launch
+            if (queueEntryUid != null && item.queueEntryUid != queueEntryUid) return@launch
+            if (player.currentMediaItemIndex !in 0 until player.mediaItemCount) return@launch
+            val original = item.buildUpon()
+                .setUri(songUri(songId))
+                .setCustomCacheKey(originalCacheKey(item, songId))
+                .build()
+            player.replaceMediaItem(player.currentMediaItemIndex, original)
+            player.seekTo(player.currentMediaItemIndex, positionMs.coerceAtLeast(0L))
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            if (playWhenReady) player.play() else player.pause()
+        }
+    }
+
+    private fun accompanimentCacheKey(item: MediaItem, songId: Long): String =
+        item.queueEntryUid?.let { "$songId@$it:accompany" } ?: "$songId:accompany"
+
+    private fun originalCacheKey(item: MediaItem, songId: Long): String =
+        item.queueEntryUid?.let { "$songId@$it" } ?: songId.toString()
+
+    @OptIn(UnstableApi::class)
+    private fun MediaItem.isAccompanimentItem(): Boolean =
+        isAccompanimentUri(localConfiguration?.uri)
 
     fun clearQueue() {
         invalidateInfinitePlayback()

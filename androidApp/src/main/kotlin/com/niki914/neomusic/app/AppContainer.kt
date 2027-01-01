@@ -20,6 +20,8 @@ import com.niki914.neomusic.login.QrLoginViewModel
 import com.niki914.neomusic.lyrics.data.KmpLyricsRepository
 import com.niki914.neomusic.palette.CoverPalette
 import com.niki914.neomusic.playback.AudioAnalysisStore
+import com.niki914.neomusic.playback.FourChannelSingAudioProcessor
+import com.niki914.neomusic.playback.KmpAccompanimentStreamResolver
 import com.niki914.neomusic.playback.KmpInfiniteContinuationSource
 import com.niki914.neomusic.playback.KmpPlaybackReportBridge
 import com.niki914.neomusic.playback.KmpSongStreamResolver
@@ -27,6 +29,8 @@ import com.niki914.neomusic.playback.PcmBeatAudioProcessor
 import com.niki914.neomusic.playback.PlaybackAudioCache
 import com.niki914.neomusic.playback.PlaybackConnection
 import com.niki914.neomusic.playback.PlayerLikeViewModel
+import com.niki914.neomusic.playback.SingController
+import com.niki914.neomusic.playback.SingTrackKey
 import com.niki914.neomusic.playback.PlayerUiController
 import com.niki914.neomusic.playback.SleepTimer
 import com.niki914.neomusic.search.SearchViewModel
@@ -37,6 +41,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.io.File
@@ -71,6 +76,8 @@ class AppContainer private constructor(context: Context) {
 
     val pcmBeatAudioProcessor: PcmBeatAudioProcessor = PcmBeatAudioProcessor(audioAnalysisStore)
 
+    val fourChannelSingAudioProcessor: FourChannelSingAudioProcessor = FourChannelSingAudioProcessor()
+
     val lyricsRepository: KmpLyricsRepository = KmpLyricsRepository(
         lyricsGateway = runtime.lyricsGateway,
         resolveWithFallback = { id, base, translation ->
@@ -86,6 +93,7 @@ class AppContainer private constructor(context: Context) {
         ownerProvider = { runtime.accountStore.state.value.profile?.userId ?: 0L },
         preferences = preferencesStore,
         streamResolver = KmpSongStreamResolver(runtime.musicStore),
+        accompanimentResolver = KmpAccompanimentStreamResolver(runtime.musicStore),
     )
 
     val sleepTimer: SleepTimer = SleepTimer(android.os.SystemClock::elapsedRealtime)
@@ -103,6 +111,25 @@ class AppContainer private constructor(context: Context) {
         preferencesStore,
         infiniteSource,
         runtime.accountStore,
+    )
+
+    val singController: SingController = SingController(
+        scope = appScope,
+        processor = fourChannelSingAudioProcessor,
+        probeAccompaniment = { trackId ->
+            try {
+                runtime.musicStore.accompanimentStream(trackId) != null
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) { // githooks:ignore bare-catch
+                null
+            }
+        },
+        trackKeys = playbackConnection.state.map { state ->
+            state.song?.let { SingTrackKey(it.id, it.queueEntryUid) }
+        },
+        userIds = runtime.accountStore.state.map { it.profile?.userId },
+        playback = playbackConnection,
     )
 
     val playerLikeViewModel: PlayerLikeViewModel = PlayerLikeViewModel(

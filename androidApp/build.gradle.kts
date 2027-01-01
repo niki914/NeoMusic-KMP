@@ -15,7 +15,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "0.1.0-p0"
+        versionName = "1.0.0"
     }
 
     buildTypes {
@@ -32,6 +32,13 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    testOptions {
+        unitTests {
+            // WHY: JVM tests drive Media3 processors whose diagnostics call android.util.Log, which must no-op instead of throwing "not mocked"
+            isReturnDefaultValues = true
+        }
     }
 }
 

@@ -79,7 +79,8 @@ class PlaybackService : MediaSessionService() {
                 this,
                 loudness,
                 outputAccounting,
-                extraProcessors = listOf(container.pcmBeatAudioProcessor),
+                // WHY: 4ch must downmix to 2ch before the beat processor and AudioTrack ever see it
+                extraProcessors = listOf(container.fourChannelSingAudioProcessor, container.pcmBeatAudioProcessor),
             ),
         )
             .setMediaSourceFactory(mediaSourceFactory())
@@ -167,7 +168,10 @@ class PlaybackService : MediaSessionService() {
 
             override fun onPlayerError(error: PlaybackException) {
                 sampleListening(player)
-                listening.finish(ListeningEnd.Error, error.errorCode)
+                // WHY: Sing fallback swaps back to the original stream, so an accompaniment error must not scrobble as a playback error
+                if (!isAccompanimentUri(player.currentMediaItem?.localConfiguration?.uri)) {
+                    listening.finish(ListeningEnd.Error, error.errorCode)
+                }
             }
 
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {

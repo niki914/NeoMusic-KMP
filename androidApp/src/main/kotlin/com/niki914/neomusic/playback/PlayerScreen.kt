@@ -111,8 +111,7 @@ import com.niki914.neomusic.lyrics.ui.LyricsPanel
 import com.niki914.neomusic.lyrics.ui.composable.lyrics.LyricsAnchor
 import com.niki914.neomusic.lyrics.ui.internal.rendering.LocalLyricsRenderCache
 import com.niki914.neomusic.lyrics.ui.internal.rendering.LyricsRenderCache
-import com.niki914.neomusic.playback.pearmesh.PearMeshState
-import com.niki914.neomusic.playback.pearmesh.PearMeshSurface
+import com.niki914.neomusic.playback.backdrop.NowPlayingArtworkBackdrop
 import com.niki914.neomusic.ui.BarToneDark
 import com.niki914.neomusic.ui.BarToneLight
 import com.niki914.neomusic.ui.ExplicitText
@@ -153,7 +152,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
-import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
 internal val CoverSideCap = 360.dp
 internal const val ExpandedCoverDipFraction = 0.75f
@@ -193,18 +191,8 @@ private val TrackThickness = 4.dp
 private val TrackWaveHeight = 10.dp
 private val TrackWavelength = 40.dp
 private val TrackPlayheadWidth = 4.dp
-private val TrackPlayheadHeight = 32.dp
+private val TrackPlayheadHeight = 20.dp
 private val TrackTouchHeight = 32.dp
-internal object LastMeshPreset {
-    var portrait = PearMeshState.DefaultPortraitPresetIndex
-    var landscape = PearMeshState.DefaultLandscapePresetIndex
-}
-private fun pickMeshPreset(count: Int, last: Int): Int {
-    if (count <= 1) return 0
-    val skip = last.coerceIn(0, count - 1)
-    val offset = Random.nextInt(count - 1)
-    return if (offset < skip) offset else offset + 1
-}
 @Composable
 fun PlayerLayer(
     controller: PlayerUiController,
@@ -221,6 +209,7 @@ fun PlayerLayer(
     onOpenAlbum: (Long, String) -> Unit = { _, _ -> },
     onAddToPlaylist: (Song) -> Unit = {},
     onOpenCredits: (Song) -> Unit = {},
+    singController: SingController? = null,
     modifier: Modifier = Modifier,
 ) {
     val header by remember(connection) {
@@ -278,6 +267,7 @@ fun PlayerLayer(
         onOpenAlbum = onOpenAlbum,
         onAddToPlaylist = onAddToPlaylist,
         onOpenCredits = onOpenCredits,
+        singController = singController,
         modifier = modifier,
     )
 }
@@ -309,15 +299,14 @@ private fun PlayerOverlay(
     onOpenAlbum: (Long, String) -> Unit,
     onAddToPlaylist: (Song) -> Unit,
     onOpenCredits: (Song) -> Unit,
+    singController: SingController? = null,
     modifier: Modifier = Modifier,
 ) {
     val seekState = remember(connection, song?.id) { PlayerSeekState() }
     LaunchedEffect(song) { if (song == null) controller.close() }
     if (song == null) return
     val lyricsBlurEnabled by uiPreferences.lyricsBlurEnabled.collectAsState()
-    val fluidBackgroundBlurDisabled by uiPreferences.fluidBackgroundBlurDisabled.collectAsState()
     val playerControlStyle by uiPreferences.playerControlStyle.collectAsStateWithLifecycle()
-    val audioVisualizationEnabled by uiPreferences.audioVisualizationEnabled.collectAsState()
     val cover = song.cover.orEmpty()
     val palettePresentation = expansion.palettePresentation
     val seed = palettePresentation.seed
@@ -395,63 +384,20 @@ private fun PlayerOverlay(
         tone(PlayIconToneDark, PlayIconToneLight) ?: if (dark) Color.Black else Color.White,
         label = "playerPlayButtonIcon",
     )
-    val initialBackdropWash = tone(BgToneDark, BgToneLight) ?: MaterialTheme.colors.pageBackground
-    val meshBackdrop = remember {
-        val portrait = pickMeshPreset(PearMeshState.PortraitPresetCount, LastMeshPreset.portrait)
-            .also { LastMeshPreset.portrait = it }
-        val landscape = pickMeshPreset(PearMeshState.LandscapePresetCount, LastMeshPreset.landscape)
-            .also { LastMeshPreset.landscape = it }
-        PearMeshState(
-            portraitPresetIndex = portrait,
-            landscapePresetIndex = landscape,
-            blurEnabled = !fluidBackgroundBlurDisabled,
-        ).apply {
-            setScrimAlpha(BackdropScrim)
-            setBackdropWashColor(
-                initialBackdropWash.red,
-                initialBackdropWash.green,
-                initialBackdropWash.blue
-            )
-        }
-    }
     val artwork = expansion.artwork?.takeIf { it.cover == cover }
-    var meshStarted by remember { mutableStateOf(false) }
-    var meshFramePresented by remember(meshBackdrop) { mutableStateOf(false) }
-    if (artwork != null) SideEffect { meshStarted = true }
+    val singState by singController?.state?.collectAsState() ?: remember { mutableStateOf(SingUiState()) }
     val onBackgroundReady = remember(expansion) {
         { ready: Boolean -> if (ready) expansion.backgroundReady = true }
     }
     LaunchedEffect(cover) {
         if (cover.isEmpty()) expansion.backgroundReady = true
     }
-    // WHY: latch backgroundReady on timeout (and immediately without cover) so expansion never stalls waiting for a mesh first frame that never presents
+    // WHY: latch backgroundReady on timeout (and immediately without cover) so expansion never stalls waiting for a backdrop first frame that never presents
     LaunchedEffect(cover) {
         delay(BackgroundReadyFallbackMs)
         expansion.backgroundReady = true
     }
     var collapsed by remember { mutableStateOf(false) }
-    LaunchedEffect(isPlaying) { meshBackdrop.setPlaybackPlaying(isPlaying) }
-    SideEffect { meshBackdrop.setBlurEnabled(!fluidBackgroundBlurDisabled) }
-    LaunchedEffect(backgroundColor, meshBackdrop) {
-        snapshotFlow { backgroundColor() }.collectLatest { color ->
-            meshBackdrop.setBackdropWashColor(color.red, color.green, color.blue)
-        }
-    }
-    DisposableEffect(analysisStore, isPlaying, audioVisualizationEnabled) {
-        if (!isPlaying || !audioVisualizationEnabled) {
-            analysisStore.setListener(null)
-            meshBackdrop.setAudioVisualizationEnabled(false)
-        } else {
-            analysisStore.setListener { lanes, generation ->
-                meshBackdrop.setAudioPower(lanes, generation)
-                meshBackdrop.setAudioVisualizationEnabled(true)
-            }
-        }
-        onDispose {
-            analysisStore.setListener(null)
-            meshBackdrop.setAudioVisualizationEnabled(false)
-        }
-    }
     val heightPx = LocalWindowInfo.current.containerSize.height.toFloat().coerceAtLeast(1f)
     val dragState = rememberDraggableState { delta ->
         controller.onDrag(-delta / heightPx)
@@ -460,21 +406,11 @@ private fun PlayerOverlay(
     val queueVisible = panel == PlayerPanel.QUEUE
     var queuePresent by remember { mutableStateOf(false) }
     var queueReady by remember { mutableStateOf(false) }
-    var queueBackdropVisible by remember { mutableStateOf(false) }
     val queueAlpha = remember { Animatable(0f) }
     val queueScale = remember { Animatable(LyricsPanelScale) }
     val queueAlphaProducer = remember(queueAlpha) { { queueAlpha.value } }
     val queueScaleProducer = remember(queueScale) { { queueScale.value } }
     val onQueueReady: () -> Unit = remember { { queueReady = true } }
-    val behindLyricsProgress = remember(meshBackdrop) { Animatable(1f) }
-    LaunchedEffect(meshBackdrop, queueBackdropVisible) {
-        behindLyricsProgress.animateTo(
-            targetValue = if (queueBackdropVisible) 0f else 1f,
-            animationSpec = Springs.smooth(durationMillis = 400),
-        ) {
-            meshBackdrop.setBehindLyricsProgress(value)
-        }
-    }
     val lyricsAnchor = remember { LyricsAnchor.Fraction(0.3f) }
     var lyricsPresent by remember { mutableStateOf(false) }
     val lyricsSong = remember(song.id, connection) {
@@ -594,7 +530,6 @@ private fun PlayerOverlay(
         val target = visiblePanel
         if (target == null) {
             collapsed = false
-            queueBackdropVisible = false
             coroutineScope {
                 launch { exitLyrics() }
                 launch { exitQueue() }
@@ -603,7 +538,6 @@ private fun PlayerOverlay(
         }
         if (target == PlayerPanel.LYRICS && !hasLyrics) {
             collapsed = true
-            queueBackdropVisible = false
             coroutineScope {
                 launch { exitLyrics() }
                 launch { exitQueue() }
@@ -613,7 +547,6 @@ private fun PlayerOverlay(
         val coldQueueToLyrics = target == PlayerPanel.LYRICS && lyricsFromColdQueue
         if (coldQueueToLyrics) {
             launch { exitQueue() }
-            queueBackdropVisible = false
             lyricsAlpha.snapTo(0f)
             lyricsScale.snapTo(LyricsPanelScale)
         }
@@ -649,7 +582,6 @@ private fun PlayerOverlay(
             PlayerPanel.LYRICS -> QueueToLyricsGapMs
         }
         val enterOffset = if (switchingPanels) LyricsFadeOutMs + gapMillis else 0L
-        queueBackdropVisible = target == PlayerPanel.QUEUE
         coroutineScope {
             if (!coldQueueToLyrics) {
                 launch {
@@ -682,20 +614,14 @@ private fun PlayerOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .drawBehind {
-                    if (!meshFramePresented) drawRect(backgroundColor())
-                }
+                .drawBehind { drawRect(backgroundColor()) }
         )
-        if (meshStarted || artwork != null) {
-            PearMeshSurface(
-                state = meshBackdrop,
-                modifier = Modifier.fillMaxSize(),
-                artwork = artwork?.bitmap,
-                onFrameReady = onBackgroundReady,
-                renderingEnabled = true,
-                onFramePresented = { meshFramePresented = it },
-            )
-        }
+        NowPlayingArtworkBackdrop(
+            bitmap = artwork?.bitmap,
+            lyricsMix = if (lyricsPanelState.showLyrics) 1f else 0f,
+            onFrameReady = onBackgroundReady,
+            modifier = Modifier.fillMaxSize(),
+        )
         val onTogglePlay = remember(connection) { { connection.togglePlayPause() } }
         val onPrevious = remember(connection) { { connection.skipToPrevious() } }
         val onNext = remember(connection) { { connection.skipToNext() } }
@@ -870,7 +796,7 @@ private fun PlayerOverlay(
                     contentVariantColor = contentVariantColor,
                     modifier = Modifier.padding(horizontal = ContentPadding),
                 )
-                VGap(24.dp)
+                VGap(18.dp)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -949,6 +875,9 @@ private fun PlayerOverlay(
                         inputEnabled = lyricsPanelState.showLyrics && controller.acceptsInput,
                         background = buttonColor,
                         tint = buttonIconColor,
+                        state = singState,
+                        onToggle = { singController?.toggleSing() },
+                        onVocalLevelChange = { singController?.setVocalLevel(it) },
                     )
                 },
                 modifier = Modifier
@@ -1460,6 +1389,7 @@ internal fun PlayerProgress(
             playheadWidth = TrackPlayheadWidth,
             playheadHeight = TrackPlayheadHeight,
         )
+        VGap(6.dp)
         Box(modifier = Modifier.fillMaxWidth()) {
             PlayerText(
                 text = formatTime(previewPosition ?: positionMs),

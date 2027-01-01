@@ -104,10 +104,6 @@ class PlayerUiPreferences(context: Context) {
         preferences.getBoolean(KeyLyricsWaitForBackgroundVocals, false),
     )
     val lyricsWaitForBackgroundVocals: StateFlow<Boolean> = _lyricsWaitForBackgroundVocals.asStateFlow()
-    private val _fluidBackgroundBlurDisabled = MutableStateFlow(
-        preferences.getBoolean(KeyFluidBackgroundBlurDisabled, false),
-    )
-    val fluidBackgroundBlurDisabled: StateFlow<Boolean> = _fluidBackgroundBlurDisabled.asStateFlow()
     private val _audioVisualizationEnabled = MutableStateFlow(
         preferences.getBoolean(KeyAudioVisualization, true),
     )
@@ -179,12 +175,6 @@ class PlayerUiPreferences(context: Context) {
         _lyricsWaitForBackgroundVocals.value = enabled
     }
 
-    fun setFluidBackgroundBlurDisabled(disabled: Boolean) {
-        if (disabled == _fluidBackgroundBlurDisabled.value) return
-        preferences.edit { putBoolean(KeyFluidBackgroundBlurDisabled, disabled) }
-        _fluidBackgroundBlurDisabled.value = disabled
-    }
-
     fun setAudioVisualizationEnabled(enabled: Boolean) {
         if (enabled == _audioVisualizationEnabled.value) return
         preferences.edit { putBoolean(KeyAudioVisualization, enabled) }
@@ -236,7 +226,6 @@ class PlayerUiPreferences(context: Context) {
         const val KeyLyricsTypefaceInter = "lyrics_typeface_inter"
         const val KeyLyricsTranslation = "lyrics_translation_enabled"
         const val KeyLyricsWaitForBackgroundVocals = "lyrics_wait_for_background_vocals"
-        const val KeyFluidBackgroundBlurDisabled = "fluid_background_blur_disabled"
         const val KeyAudioVisualization = "audio_visualization_enabled"
         const val KeyContinuousTransitions = "continuous_transitions_enabled"
         const val KeyAccentColor = "accent_color"

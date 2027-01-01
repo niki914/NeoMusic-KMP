@@ -183,7 +183,6 @@ private fun SettingsPage(
     val settingsState by viewModel.uiState.collectAsStateWithLifecycle()
     val lyricsBlurEnabled by uiSettings.lyricsBlurEnabled.collectAsStateWithLifecycle()
     val waitForBackgroundVocals by uiSettings.lyricsWaitForBackgroundVocals.collectAsStateWithLifecycle()
-    val fluidBackgroundBlurDisabled by uiSettings.fluidBackgroundBlurDisabled.collectAsStateWithLifecycle()
     val continuousTransitionsEnabled by uiSettings.continuousTransitionsEnabled.collectAsStateWithLifecycle()
     val lyricsFontScale by uiSettings.lyricsFontScale.collectAsStateWithLifecycle()
     val lyricsTypeface by uiSettings.lyricsTypeface.collectAsStateWithLifecycle()
@@ -467,7 +466,6 @@ private fun SettingsPage(
                                 style = style,
                                 selected = style == playerControlStyle,
                                 preview = playerControlPreview,
-                                blurEnabled = !fluidBackgroundBlurDisabled,
                                 onSelect = { uiSettings.setPlayerControlStyle(style) },
                             )
                         }
@@ -631,18 +629,6 @@ private fun SettingsPage(
                             ),
                         )
                     }
-                }
-            }
-            if (page == SettingsDestination.General) Section(
-                header = { "实验" },
-                key = "experimental"
-            ) {
-                SwitchRow(
-                    key = "disable-fluid-background-blur",
-                    checked = fluidBackgroundBlurDisabled,
-                    onCheckedChange = uiSettings::setFluidBackgroundBlurDisabled,
-                ) {
-                    Text(text = "关闭流体背景模糊", style = MaterialTheme.type.body)
                 }
             }
             if (page == SettingsDestination.Home && settingsState.isLoggedIn) Section(key = "logout") {

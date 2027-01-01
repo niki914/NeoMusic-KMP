@@ -20,13 +20,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -39,15 +37,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.shapes.RoundedRectangle
 import com.niki914.neomusic.R
 import com.niki914.neomusic.data.PlayerControlStyle
 import com.niki914.neomusic.palette.CoverPalette
 import com.niki914.neomusic.palette.CoverSeed
-import com.niki914.neomusic.playback.pearmesh.PearMeshState
-import com.niki914.neomusic.playback.pearmesh.PearMeshSurface
+import com.niki914.neomusic.playback.backdrop.NowPlayingArtworkBackdrop
 import com.nevoit.material.clip.cornerMaskClip
 import com.nevoit.material.core.component.Icon
 import com.nevoit.material.core.interaction.DimIndication
@@ -102,7 +98,7 @@ internal fun PlayerControlStylePreview(
     style: PlayerControlStyle,
     selected: Boolean,
     preview: PlayerControlPreviewData,
-    blurEnabled: Boolean,
+    blurEnabled: Boolean = true,
     onSelect: () -> Unit,
 ) {
     val colors = MaterialTheme.colors
@@ -157,28 +153,7 @@ internal fun PlayerControlStylePreview(
                     .drawBackground(wash)
             )
             if (preview.artwork != null) {
-                val mesh = remember {
-                    PearMeshState(
-                        behindLyricsProgress = 0f,
-                        portraitPresetIndex = LastMeshPreset.portrait,
-                        landscapePresetIndex = LastMeshPreset.landscape,
-                        scrimAlpha = BackdropScrim,
-                        blurEnabled = blurEnabled,
-                    ).apply {
-                        setBackdropWashColor(washTarget.red, washTarget.green, washTarget.blue)
-                        setPlaybackPlaying(preview.isPlaying)
-                    }
-                }
-                SideEffect {
-                    mesh.setPlaybackPlaying(preview.isPlaying)
-                    mesh.setBlurEnabled(blurEnabled)
-                }
-                LaunchedEffect(mesh, wash) {
-                    snapshotFlow { wash() }.collect { color ->
-                        mesh.setBackdropWashColor(color.red, color.green, color.blue)
-                    }
-                }
-                BottomHalfPreviewBackground(mesh, preview.artwork, Modifier.matchParentSize())
+                BottomHalfPreviewBackground(preview.artwork, Modifier.matchParentSize())
             }
             Row(
                 Modifier
@@ -255,21 +230,20 @@ internal fun PlayerControlStylePreview(
 }
 
 @Composable
-private fun BottomHalfPreviewBackground(state: PearMeshState, artwork: Bitmap, modifier: Modifier) {
+private fun BottomHalfPreviewBackground(artwork: Bitmap, modifier: Modifier) {
     Layout(
         modifier = modifier.clipToBounds(),
         content = {
-            PearMeshSurface(
-                state = state,
-                artwork = artwork,
+            NowPlayingArtworkBackdrop(
+                bitmap = artwork,
                 modifier = Modifier.fillMaxSize(),
-                minActiveState = Lifecycle.State.STARTED,
+                animates = false,
             )
         },
     ) { measurables, constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        // WHY: Crop after rendering so PearMesh and its wash retain the full viewport's Y coordinates.
+        // WHY: Crop after rendering so the backdrop retains the full viewport's Y coordinates.
         val background = measurables.single().measure(Constraints.fixed(width, height * 2))
         layout(width, height) { background.place(0, -height) }
     }

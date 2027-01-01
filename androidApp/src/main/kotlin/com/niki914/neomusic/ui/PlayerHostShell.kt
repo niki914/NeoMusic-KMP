@@ -52,6 +52,7 @@ import com.niki914.neomusic.playback.PlayerLikeUiState
 import com.niki914.neomusic.playback.PlayerUiController
 import com.niki914.neomusic.playback.PlayerUnderlay
 import com.niki914.neomusic.playback.PreparePlayerArtwork
+import com.niki914.neomusic.playback.SingController
 import com.niki914.neomusic.playback.SleepTimer
 import com.niki914.neomusic.playback.rememberPlayerExpansionState
 import kotlinx.coroutines.flow.collectLatest
@@ -86,6 +87,7 @@ fun PlayerHostShell(
     miniPrimaryColor: ColorProducer = rememberColorProducer(MaterialTheme.colors.primary),
     menuActionContainerColor: ColorProducer = rememberColorProducer(MaterialTheme.colors.menuActionBackground),
     menuActionContentColor: ColorProducer = rememberColorProducer(MaterialTheme.colors.onMenuAction),
+    singController: SingController? = null,
     modifier: Modifier = Modifier,
     bottomBar: (@Composable () -> Unit)? = null,
     overlayContent: (@Composable BoxScope.() -> Unit)? = null,
@@ -177,7 +179,7 @@ fun PlayerHostShell(
     ) {
         ModalBottomDialogHost {
             PlayerUnderlay(
-                sleeping = controller.isExpanded || sheetOpen,
+                sleeping = controller.isExpanded && !controller.isDragging,
                 modifier = playerUnderlay,
             ) {
                 Box(
@@ -235,6 +237,7 @@ fun PlayerHostShell(
                     onOpenAlbum = onOpenAlbum,
                     onAddToPlaylist = onAddToPlaylist,
                     onOpenCredits = onOpenCredits,
+                    singController = singController,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
