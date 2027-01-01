@@ -100,6 +100,20 @@ class NeteaseQrLoginGatewayTest {
     }
 
     @Test
+    fun checkQrStatusConfirmedViaDarwinCombinedSetCookieHeader() = runTest {
+        val combined = listOf(
+            "__csrf=darwin-csrf; Max-Age=1296000; Expires=Sat, 16 Jan 2027 04:22:00 GMT; Path=/",
+            "MUSIC_U=darwin-token; Max-Age=1296000; Expires=Sat, 16 Jan 2027 04:22:00 GMT; Path=/; HTTPOnly",
+            "NMTID=00O123; Max-Age=315360000; Expires=Mon, 30 Dec 2036 04:22:00 GMT; Path=/",
+        ).joinToString(", ")
+        val headers = headersOf(HttpHeaders.SetCookie, combined)
+        val status = gatewayFor("""{"code":803}""", headers).checkQrStatus("k")
+        val confirmed = assertIs<QrLoginStatus.Confirmed>(status)
+        assertEquals("darwin-token", confirmed.credential.token)
+        assertEquals("darwin-csrf", confirmed.credential.csrfToken)
+    }
+
+    @Test
     fun checkQrStatusConfirmedViaCookieStringFallback() = runTest {
         val headers = headersOf(HttpHeaders.SetCookie, "NMTID=unrelated; Path=/")
         val status = gatewayFor(

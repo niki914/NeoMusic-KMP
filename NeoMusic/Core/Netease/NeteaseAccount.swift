@@ -18,6 +18,39 @@ final class NeteaseAccount {
         case pending, signedOut, signedIn(String)
     }
 
+    enum QRLoginPhase: Equatable, Sendable {
+        case idle, loading, waiting, scanned, confirming, confirmed, expired, failed
+    }
+
+    struct QRLoginState: Equatable, Sendable {
+        let phase: QRLoginPhase
+        let unikey: String?
+        let qrURL: String?
+        let remainingSeconds: Int
+        let retrying: Bool
+        let scannedNickname: String?
+        let scannedAvatarURL: URL?
+        let error: String?
+
+        static let idle = QRLoginState(
+            phase: .idle,
+            unikey: nil,
+            qrURL: nil,
+            remainingSeconds: 0,
+            retrying: false,
+            scannedNickname: nil,
+            scannedAvatarURL: nil,
+            error: nil
+        )
+    }
+
+    enum QRLoginTestStatus: Sendable {
+        case waiting
+        case scanned(nickname: String?, avatarURL: URL?)
+        case expired
+        case confirmed(NeteaseCredential)
+    }
+
     private(set) var restoredPlaybackIdentity: RestoredPlaybackIdentity = .pending
     private(set) var profile: NeteaseProfile?
     private(set) var sessionOwnerID: Int64?
@@ -25,6 +58,7 @@ final class NeteaseAccount {
     private(set) var avatarToken = UUID()
     private(set) var startupAvatarData: Data?
     private(set) var validationState: ValidationState = .signedOut
+    private(set) var qrLogin: QRLoginState = .idle
     private(set) var error: String?
     private(set) var errorTechnicalDetails: String?
     private(set) var isAuthenticating = false
@@ -147,7 +181,13 @@ final class NeteaseAccount {
         artists: NeteaseArtistStore? = nil,
         downloads: NeteaseDownloadStore? = nil,
         search: NeteaseSearchStore? = nil,
-        saveAvatarSnapshot: @escaping @MainActor (Data, NeteaseProfile) async -> Void = { _, _ in }
+        saveAvatarSnapshot: @escaping @MainActor (Data, NeteaseProfile) async -> Void = { _, _ in },
+        createQrKey: (@MainActor () async throws -> String)? = nil,
+        checkQrStatus: (@MainActor (String) async throws -> QRLoginTestStatus)? = nil,
+        buildQrUrl: @escaping @Sendable (String) -> String = { "qr://login?codekey=\($0)" },
+        qrDelayMillis: @escaping @Sendable (Int64) async throws -> Void = { millis in
+            if millis > 0 { try await Task.sleep(for: .milliseconds(millis)) }
+        }
     ) {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("neomusic-account-bridge-\(UUID().uuidString)", isDirectory: true)
@@ -220,6 +260,17 @@ final class NeteaseAccount {
                 store: searchStore
             )
         }
+        let qrGatewayAdapter: ClosureQrLoginGatewayAdapter?
+        if let createQrKey, let checkQrStatus {
+            qrGatewayAdapter = ClosureQrLoginGatewayAdapter(
+                createQrKey: createQrKey,
+                checkQrStatus: checkQrStatus,
+                buildQrUrl: buildQrUrl
+            )
+        } else {
+            qrGatewayAdapter = nil
+        }
+        let qrDelayAdapter = ClosureDelayMillisAdapter(delay: qrDelayMillis)
         let kmpStore = NeoMusicCore.NeteaseAccountStore(
             accountGateway: gatewayAdapter,
             credentialStore: credentialAdapter,
@@ -232,7 +283,9 @@ final class NeteaseAccount {
             avatarLoader: avatarAdapter,
             startupAvatarPort: startupAvatarAdapter,
             initialStartupAvatar: initialSnapshot,
-            uuidGenerator: RandomUuidGenerator.shared
+            uuidGenerator: RandomUuidGenerator.shared,
+            qrLoginGateway: qrGatewayAdapter,
+            qrDelayMillis: qrDelayAdapter
         )
         self.init(
             runtime: runtime,
@@ -320,6 +373,26 @@ final class NeteaseAccount {
         }
     }
 
+    func startQrLogin() {
+        kmpStore.startQrLogin()
+        applyState(kmpStore.state.value)
+    }
+
+    func refreshQrLogin() {
+        kmpStore.refreshQrLogin()
+        applyState(kmpStore.state.value)
+    }
+
+    func retryQrLogin() {
+        kmpStore.retryQrLogin()
+        applyState(kmpStore.state.value)
+    }
+
+    func cancelQrLogin() {
+        kmpStore.cancelQrLogin()
+        applyState(kmpStore.state.value)
+    }
+
     private func startObserving() {
         let store = kmpStore
         stateTask = Task { [weak self] in
@@ -365,6 +438,9 @@ final class NeteaseAccount {
         let nextValidation = Self.mapValidationState(state.validationState)
         if validationState != nextValidation { validationState = nextValidation }
 
+        let nextQrLogin = Self.mapQrLoginState(state.qrLogin)
+        if qrLogin != nextQrLogin { qrLogin = nextQrLogin }
+
         if error != state.error { error = state.error }
         if errorTechnicalDetails != state.errorTechnicalDetails {
             errorTechnicalDetails = state.errorTechnicalDetails
@@ -396,6 +472,32 @@ final class NeteaseAccount {
         case .requiresLogin: .requiresLogin
         }
     }
+
+    private static func mapQrLoginState(_ state: QrLoginState) -> QRLoginState {
+        QRLoginState(
+            phase: mapQrLoginPhase(state.phase),
+            unikey: state.unikey,
+            qrURL: state.qrUrl,
+            remainingSeconds: Int(state.remainingSeconds),
+            retrying: state.retrying,
+            scannedNickname: state.scannedNickname,
+            scannedAvatarURL: state.scannedAvatarUrl.flatMap(KMPBridge.url(from:)),
+            error: state.error
+        )
+    }
+
+    private static func mapQrLoginPhase(_ phase: QrLoginPhase) -> QRLoginPhase {
+        switch phase {
+        case .idle: .idle
+        case .loading: .loading
+        case .waiting: .waiting
+        case .scanned: .scanned
+        case .confirming: .confirming
+        case .confirmed: .confirmed
+        case .expired: .expired
+        case .failed: .failed
+        }
+    }
 }
 
 private final class ClosureAccountGatewayAdapter: NSObject, AccountGateway, @unchecked Sendable {
@@ -421,6 +523,58 @@ private final class ClosureAccountGatewayAdapter: NSObject, AccountGateway, @unc
         try await Task { @MainActor in
             try await clearSessionCookies(swiftCredential)
         }.value
+    }
+}
+
+private final class ClosureQrLoginGatewayAdapter: NSObject, QrLoginGateway, @unchecked Sendable {
+    private let createQrKeyHandler: @MainActor () async throws -> String
+    private let checkQrStatusHandler: @MainActor (String) async throws -> NeteaseAccount.QRLoginTestStatus
+    private let buildQrUrlHandler: @Sendable (String) -> String
+
+    init(
+        createQrKey: @escaping @MainActor () async throws -> String,
+        checkQrStatus: @escaping @MainActor (String) async throws -> NeteaseAccount.QRLoginTestStatus,
+        buildQrUrl: @escaping @Sendable (String) -> String
+    ) {
+        self.createQrKeyHandler = createQrKey
+        self.checkQrStatusHandler = checkQrStatus
+        self.buildQrUrlHandler = buildQrUrl
+    }
+
+    func buildQrUrl(key: String) -> String {
+        buildQrUrlHandler(key)
+    }
+
+    func __createQrKey() async throws -> String {
+        try await createQrKeyHandler()
+    }
+
+    func __checkQrStatus(key: String) async throws -> any QrLoginStatus {
+        let status = try await checkQrStatusHandler(key)
+        switch status {
+        case .waiting:
+            return QrLoginStatusWaiting.shared
+        case .scanned(let nickname, let avatarURL):
+            return QrLoginStatusScanned(nickname: nickname, avatarUrl: avatarURL?.absoluteString)
+        case .expired:
+            return QrLoginStatusExpired.shared
+        case .confirmed(let credential):
+            return QrLoginStatusConfirmed(credential: credential.toKmp())
+        }
+    }
+}
+
+private final class ClosureDelayMillisAdapter: NSObject, KotlinSuspendFunction1, @unchecked Sendable {
+    private let delay: @Sendable (Int64) async throws -> Void
+
+    init(delay: @escaping @Sendable (Int64) async throws -> Void) {
+        self.delay = delay
+    }
+
+    func __invoke(p1: Any?) async throws -> Any? {
+        let millis = (p1 as? NSNumber)?.int64Value ?? 0
+        try await delay(millis)
+        return KotlinUnit.shared
     }
 }
 

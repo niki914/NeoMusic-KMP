@@ -487,6 +487,95 @@ final class NeteaseAccountTests: XCTestCase {
         await account.revalidate()
         XCTAssertEqual(requests, 1)
     }
+
+    func testQrLoginFlowTransitionsThroughWaitingScannedAndConfirmed() async throws {
+        let storage = AccountTestStorage()
+        let qrCredential = try credential("qr-session-token")
+        let statuses: [NeteaseAccount.QRLoginTestStatus] = [
+            .waiting,
+            .scanned(nickname: "扫码用户", avatarURL: nil),
+            .confirmed(qrCredential),
+        ]
+        var pollIndex = 0
+        let account = NeteaseAccount(
+            readSession: { try await storage.read() },
+            saveSession: { try await storage.save($0) },
+            deleteSession: { try await storage.delete() },
+            validateCredential: { credential in
+                XCTAssertEqual(credential.musicU, "qr-session-token")
+                return self.first
+            },
+            cachedAvatar: { _ in nil },
+            loadAvatar: { _ in Data() },
+            clearAvatarCache: { storage.clearAvatars() },
+            createQrKey: { "test-key-1" },
+            checkQrStatus: { key in
+                XCTAssertEqual(key, "test-key-1")
+                let index = min(pollIndex, statuses.count - 1)
+                pollIndex += 1
+                return statuses[index]
+            },
+            qrDelayMillis: { _ in }
+        )
+
+        account.startQrLogin()
+        try await waitUntil(timeout: 5) { account.qrLogin.phase == .confirmed }
+
+        XCTAssertEqual(account.qrLogin.unikey, "test-key-1")
+        XCTAssertEqual(account.qrLogin.qrURL, "qr://login?codekey=test-key-1")
+        XCTAssertEqual(account.profile, first)
+        XCTAssertEqual(account.validationState, .valid)
+        XCTAssertEqual(storage.saved?.credential.musicU, "qr-session-token")
+    }
+
+    func testQrLoginRefreshAndCancelResetState() async throws {
+        let storage = AccountTestStorage()
+        var keyCount = 0
+        let pollGate = AccountTestRequest<NeteaseAccount.QRLoginTestStatus>()
+        let account = NeteaseAccount(
+            readSession: { try await storage.read() },
+            saveSession: { try await storage.save($0) },
+            deleteSession: { try await storage.delete() },
+            validateCredential: { _ in self.first },
+            cachedAvatar: { _ in nil },
+            loadAvatar: { _ in Data() },
+            clearAvatarCache: { storage.clearAvatars() },
+            createQrKey: {
+                keyCount += 1
+                return "key-\(keyCount)"
+            },
+            checkQrStatus: { key in
+                if key == "key-1" {
+                    return .expired
+                }
+                return try await pollGate.value()
+            },
+            qrDelayMillis: { _ in }
+        )
+
+        account.startQrLogin()
+        try await waitUntil(timeout: 5) { account.qrLogin.phase == .expired }
+        XCTAssertEqual(account.qrLogin.unikey, "key-1")
+
+        account.refreshQrLogin()
+        await pollGate.started.wait()
+        try await waitUntil(timeout: 5) { account.qrLogin.unikey == "key-2" && account.qrLogin.phase == .waiting }
+        XCTAssertEqual(account.qrLogin.qrURL, "qr://login?codekey=key-2")
+
+        account.cancelQrLogin()
+        try await waitUntil(timeout: 5) { account.qrLogin == .idle }
+    }
+
+    private func waitUntil(timeout: TimeInterval, condition: @escaping @MainActor () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() >= deadline {
+                XCTFail("Timed out waiting for condition")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
 }
 
 @MainActor

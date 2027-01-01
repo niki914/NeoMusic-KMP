@@ -313,7 +313,7 @@ class NeteaseHttpClient(
     private suspend fun validatedRaw(prepared: PreparedHttpRequest, retryTls: Boolean): ValidatedRaw {
         val (response, finalUrl) = postWithRedirectsAndTlsRetry(prepared, retryTls)
         currentCoroutineContext().ensureActive()
-        val setCookieHeaders = response.headers.getAll(HttpHeaders.SetCookie).orEmpty()
+        val setCookieHeaders = splitSetCookieHeaders(response.headers.getAll(HttpHeaders.SetCookie).orEmpty())
         if (sameOrigin(prepared.url, finalUrl)) {
             sessionCookieJar.accept(prepared.credential, prepared.snapshot.generation, finalUrl, setCookieHeaders)
         }
