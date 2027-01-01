@@ -10,6 +10,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -39,7 +40,7 @@ class PlayerLikeViewModelTest {
     ) = MusicState(userId = userId, likedIds = likedIds, hasCompleteLikes = hasCompleteLikes)
 
     @Test
-    fun loggedOutToggleEmitsMessageAndDoesNotDispatch() = runTest {
+    fun loggedOutToggleEmitsAuthRequiredWithoutMessage() = runTest {
         val dispatched = mutableListOf<MusicIntent>()
         val viewModel = PlayerLikeViewModel(
             musicState = MutableStateFlow(music()),
@@ -48,9 +49,56 @@ class PlayerLikeViewModelTest {
             dispatchMusic = { dispatched += it },
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
-        val message = async { viewModel.messages.first() }
+        val collected = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.messages.collect { collected += it } }
+        val auth = async(UnconfinedTestDispatcher(testScheduler)) { viewModel.authRequired.first() }
         viewModel.toggle()
-        assertEquals("请先登录网易云音乐", message.await())
+        assertEquals(Unit, auth.await())
+        assertTrue(collected.isEmpty())
+        assertTrue(dispatched.isEmpty())
+        assertNull(viewModel.state.value.liked)
+    }
+
+    @Test
+    fun validatingToggleEmitsMessageWithoutAuthRequired() = runTest {
+        val dispatched = mutableListOf<MusicIntent>()
+        val viewModel = PlayerLikeViewModel(
+            musicState = MutableStateFlow(music()),
+            accountState = MutableStateFlow(
+                AccountState(validationState = AccountValidationState.VALIDATING),
+            ),
+            playbackState = MutableStateFlow(playing(1L)),
+            dispatchMusic = { dispatched += it },
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        val authCollected = mutableListOf<Unit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.authRequired.collect { authCollected += it } }
+        val message = async(UnconfinedTestDispatcher(testScheduler)) { viewModel.messages.first() }
+        viewModel.toggle()
+        assertEquals("登录状态加载中，请稍后重试", message.await())
+        assertTrue(authCollected.isEmpty())
+        assertTrue(dispatched.isEmpty())
+        assertNull(viewModel.state.value.liked)
+    }
+
+    @Test
+    fun unverifiedToggleEmitsMessageWithoutAuthRequired() = runTest {
+        val dispatched = mutableListOf<MusicIntent>()
+        val viewModel = PlayerLikeViewModel(
+            musicState = MutableStateFlow(music()),
+            accountState = MutableStateFlow(
+                AccountState(validationState = AccountValidationState.UNVERIFIED),
+            ),
+            playbackState = MutableStateFlow(playing(1L)),
+            dispatchMusic = { dispatched += it },
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        val authCollected = mutableListOf<Unit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.authRequired.collect { authCollected += it } }
+        val message = async(UnconfinedTestDispatcher(testScheduler)) { viewModel.messages.first() }
+        viewModel.toggle()
+        assertEquals("暂时无法确认登录状态，请恢复网络后重试", message.await())
+        assertTrue(authCollected.isEmpty())
         assertTrue(dispatched.isEmpty())
         assertNull(viewModel.state.value.liked)
     }

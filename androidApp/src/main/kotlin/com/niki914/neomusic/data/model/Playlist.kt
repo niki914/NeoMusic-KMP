@@ -10,4 +10,5 @@ data class Playlist(
     val playCount: Long = 0L,
     val trackCount: Int = 0,
     val creator: String = "",
+    val isChart: Boolean = false,
 )

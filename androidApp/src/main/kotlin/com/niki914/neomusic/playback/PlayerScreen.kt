@@ -219,6 +219,8 @@ fun PlayerLayer(
     onToggleLike: () -> Unit,
     onOpenArtist: (Long, String) -> Unit = { _, _ -> },
     onOpenAlbum: (Long, String) -> Unit = { _, _ -> },
+    onAddToPlaylist: (Song) -> Unit = {},
+    onOpenCredits: (Song) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val header by remember(connection) {
@@ -274,6 +276,8 @@ fun PlayerLayer(
         onToggleLike = onToggleLike,
         onOpenArtist = onOpenArtist,
         onOpenAlbum = onOpenAlbum,
+        onAddToPlaylist = onAddToPlaylist,
+        onOpenCredits = onOpenCredits,
         modifier = modifier,
     )
 }
@@ -303,6 +307,8 @@ private fun PlayerOverlay(
     onToggleLike: () -> Unit,
     onOpenArtist: (Long, String) -> Unit,
     onOpenAlbum: (Long, String) -> Unit,
+    onAddToPlaylist: (Song) -> Unit,
+    onOpenCredits: (Song) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val seekState = remember(connection, song?.id) { PlayerSeekState() }
@@ -846,6 +852,8 @@ private fun PlayerOverlay(
                             onToggleLike = onToggleLike,
                             onOpenArtist = onOpenArtist,
                             onOpenAlbum = onOpenAlbum,
+                            onAddToPlaylist = onAddToPlaylist,
+                            onOpenCredits = onOpenCredits,
                             background = buttonColor,
                             tint = buttonIconColor,
                             menuColors = menuColors,
@@ -1213,6 +1221,8 @@ private fun PlayerMoreButton(
     onToggleLike: () -> Unit,
     onOpenArtist: (Long, String) -> Unit,
     onOpenAlbum: (Long, String) -> Unit,
+    onAddToPlaylist: (Song) -> Unit,
+    onOpenCredits: (Song) -> Unit,
     background: ColorProducer,
     tint: ColorProducer,
     menuColors: BottomPopupMenuColors,
@@ -1250,14 +1260,10 @@ private fun PlayerMoreButton(
                     }
                     context.startActivity(Intent.createChooser(intent, "分享歌曲"))
                 },
-                onAddToPlaylist = {
-                    Toast.makeText(context, "播放列表功能将在后续阶段接入", Toast.LENGTH_SHORT).show()
-                },
+                onAddToPlaylist = { onAddToPlaylist(currentSong) },
                 onOpenAlbum = onOpenAlbum,
                 onOpenArtist = onOpenArtist,
-                onOpenCredits = {
-                    Toast.makeText(context, "制作人员页将在后续阶段接入", Toast.LENGTH_SHORT).show()
-                },
+                onOpenCredits = onOpenCredits,
                 sleepTimer = sleepTimer,
                 playerMenu = true,
             )

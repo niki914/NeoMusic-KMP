@@ -1,6 +1,15 @@
 package com.niki914.neomusic.home
 
 import com.niki914.neomusic.data.model.CollectionKind
+import com.niki914.neomusic.domain.model.HomeQuickAction
+import com.niki914.neomusic.domain.model.HomeResource
+import com.niki914.neomusic.domain.model.Track
+import com.niki914.neomusic.feature.home.HeroReleaseCandidate
+import com.niki914.neomusic.feature.home.HomeSelectors
+import com.niki914.neomusic.feature.home.HomeState
+import com.niki914.neomusic.feature.home.heroFeaturedPlaylists
+import com.niki914.neomusic.feature.home.heroReleaseCandidates
+import com.niki914.neomusic.feature.home.hotChart
 
 data class HomeCard(
     val key: String,
@@ -60,6 +69,72 @@ internal fun entryCard(
     action = HomeCardAction.Collection(kind, id, title),
     failed = detail is Section.Failed,
 )
+
+internal fun coverCandidates(tracks: List<Track>, fallback: String?): List<String> =
+    (tracks.take(5).mapNotNull { it.artworkUrl } + listOfNotNull(fallback))
+        .filter { it.isNotEmpty() }
+        .distinct()
+
+internal fun HomeState.fallbackHeroCards(): List<HomeCard> {
+    val cards = mutableListOf<HomeCard>()
+    daily?.tracks?.takeIf { it.isNotEmpty() }?.let { tracks ->
+        cards += quickActionCard(
+            key = "hero-fallback:daily",
+            actionKey = "quick:" + HomeQuickAction.DAILY_SONGS.name,
+            title = "每日推荐",
+            eyebrow = "",
+            subtitle = HomeSelectors.uniqueArtistNames(tracks).joinToString("、"),
+            covers = coverCandidates(tracks, null),
+        )
+    }
+    val usedPlaylistIds = mutableSetOf<Long>()
+    fun addPlaylist(resource: HomeResource) {
+        val id = resource.numericId?.takeIf { it > 0L } ?: return
+        if (resource.title.isBlank() || !usedPlaylistIds.add(id)) return
+        val tracks = cachedDetails[id]?.tracks.orEmpty()
+        cards += entryCard(
+            title = resource.title,
+            kind = CollectionKind.PLAYLIST,
+            id = id,
+            detail = Section.Ready(
+                EntryDetail(
+                    covers = coverCandidates(tracks, resource.artworkUrl),
+                    artists = HomeSelectors.uniqueArtistNames(tracks)
+                        .ifEmpty {
+                            listOfNotNull(
+                                resource.uiElement?.subTitle?.title?.takeIf { it.isNotBlank() },
+                            )
+                        },
+                )
+            ),
+        )
+    }
+    fun addRelease(candidate: HeroReleaseCandidate) {
+        val resource = candidate.resource
+        val id = resource.numericId?.takeIf { it > 0L } ?: return
+        if (resource.title.isBlank()) return
+        cards += entryCard(
+            title = resource.title,
+            kind = CollectionKind.ALBUM,
+            id = id,
+            detail = Section.Ready(
+                EntryDetail(
+                    covers = listOfNotNull(resource.artworkUrl?.takeIf { it.isNotEmpty() }),
+                    artists = listOfNotNull(
+                        resource.uiElement?.subTitle?.title?.takeIf { it.isNotBlank() },
+                    ),
+                )
+            ),
+        )
+    }
+    val releases = heroReleaseCandidates
+    val featured = heroFeaturedPlaylists
+    releases.getOrNull(0)?.let(::addRelease) ?: featured.firstOrNull()?.let(::addPlaylist)
+    releases.getOrNull(1)?.let(::addRelease)
+        ?: featured.firstOrNull { it.numericId !in usedPlaylistIds }?.let(::addPlaylist)
+    hotChart?.let(::addPlaylist)
+    return cards
+}
 
 internal fun quickActionCard(
     key: String,

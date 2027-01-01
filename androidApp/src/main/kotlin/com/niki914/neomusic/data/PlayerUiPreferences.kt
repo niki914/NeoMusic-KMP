@@ -1,7 +1,24 @@
 package com.niki914.neomusic.data
 
 import android.content.Context
+import androidx.compose.ui.graphics.Color
 import androidx.core.content.edit
+import com.nevoit.material.theme.PaletteAccent
+import com.nevoit.material.theme.tokens.Amber500
+import com.nevoit.material.theme.tokens.Blue500
+import com.nevoit.material.theme.tokens.Cyan500
+import com.nevoit.material.theme.tokens.Emerald500
+import com.nevoit.material.theme.tokens.Fuchsia500
+import com.nevoit.material.theme.tokens.Green500
+import com.nevoit.material.theme.tokens.Indigo500
+import com.nevoit.material.theme.tokens.Lime500
+import com.nevoit.material.theme.tokens.Orange500
+import com.nevoit.material.theme.tokens.Pink500
+import com.nevoit.material.theme.tokens.Purple500
+import com.nevoit.material.theme.tokens.Sky500
+import com.nevoit.material.theme.tokens.Teal500
+import com.nevoit.material.theme.tokens.Violet500
+import com.nevoit.material.theme.tokens.Yellow500
 import com.niki914.neomusic.lyrics.ui.LyricsTypeface
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +48,25 @@ internal object LyricsFontScale {
 enum class PlayerControlStyle(val displayName: String) {
     Default("默认"),
     Immersive("沉浸"),
+}
+
+enum class AccentColor(val displayName: String, val color: Color) {
+    Default("默认", PaletteAccent),
+    Orange("橙色", Orange500),
+    Amber("琥珀", Amber500),
+    Yellow("黄色", Yellow500),
+    Lime("青柠", Lime500),
+    Green("绿色", Green500),
+    Emerald("翡翠", Emerald500),
+    Teal("青色", Teal500),
+    Cyan("天青", Cyan500),
+    Sky("天蓝", Sky500),
+    Blue("蓝色", Blue500),
+    Indigo("靛蓝", Indigo500),
+    Violet("紫罗兰", Violet500),
+    Purple("紫色", Purple500),
+    Fuchsia("品红", Fuchsia500),
+    Pink("粉色", Pink500),
 }
 
 class PlayerUiPreferences(context: Context) {
@@ -80,6 +116,28 @@ class PlayerUiPreferences(context: Context) {
         preferences.getBoolean(KeyContinuousTransitions, true),
     )
     val continuousTransitionsEnabled: StateFlow<Boolean> = _continuousTransitionsEnabled.asStateFlow()
+    private val _accentColor = MutableStateFlow(
+        AccentColor.entries.firstOrNull {
+            it.name == preferences.getString(KeyAccentColor, null)
+        } ?: AccentColor.Default,
+    )
+    val accentColor: StateFlow<AccentColor> = _accentColor.asStateFlow()
+    private val _dynamicColorEnabled = MutableStateFlow(
+        preferences.getBoolean(KeyDynamicColor, false),
+    )
+    val dynamicColorEnabled: StateFlow<Boolean> = _dynamicColorEnabled.asStateFlow()
+    private val _listGradientBlurEnabled = MutableStateFlow(
+        preferences.getBoolean(KeyListGradientBlur, true),
+    )
+    val listGradientBlurEnabled: StateFlow<Boolean> = _listGradientBlurEnabled.asStateFlow()
+    private val _preservePitchEnabled = MutableStateFlow(
+        preferences.getBoolean(KeyPreservePitch, true),
+    )
+    val preservePitchEnabled: StateFlow<Boolean> = _preservePitchEnabled.asStateFlow()
+    private val _longPressSpeedEnabled = MutableStateFlow(
+        preferences.getBoolean(KeyLongPressSpeed, true),
+    )
+    val longPressSpeedEnabled: StateFlow<Boolean> = _longPressSpeedEnabled.asStateFlow()
 
     fun setPlayerControlStyle(style: PlayerControlStyle) {
         if (style == _playerControlStyle.value) return
@@ -139,6 +197,36 @@ class PlayerUiPreferences(context: Context) {
         _continuousTransitionsEnabled.value = enabled
     }
 
+    fun setAccentColor(color: AccentColor) {
+        if (color == _accentColor.value) return
+        preferences.edit { putString(KeyAccentColor, color.name) }
+        _accentColor.value = color
+    }
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        if (enabled == _dynamicColorEnabled.value) return
+        preferences.edit { putBoolean(KeyDynamicColor, enabled) }
+        _dynamicColorEnabled.value = enabled
+    }
+
+    fun setListGradientBlurEnabled(enabled: Boolean) {
+        if (enabled == _listGradientBlurEnabled.value) return
+        preferences.edit { putBoolean(KeyListGradientBlur, enabled) }
+        _listGradientBlurEnabled.value = enabled
+    }
+
+    fun setPreservePitchEnabled(enabled: Boolean) {
+        if (enabled == _preservePitchEnabled.value) return
+        preferences.edit { putBoolean(KeyPreservePitch, enabled) }
+        _preservePitchEnabled.value = enabled
+    }
+
+    fun setLongPressSpeedEnabled(enabled: Boolean) {
+        if (enabled == _longPressSpeedEnabled.value) return
+        preferences.edit { putBoolean(KeyLongPressSpeed, enabled) }
+        _longPressSpeedEnabled.value = enabled
+    }
+
     private companion object {
         const val PreferencesFile = "neomusic_player_ui"
         const val KeyPlayerControlStyle = "player_control_style"
@@ -151,5 +239,10 @@ class PlayerUiPreferences(context: Context) {
         const val KeyFluidBackgroundBlurDisabled = "fluid_background_blur_disabled"
         const val KeyAudioVisualization = "audio_visualization_enabled"
         const val KeyContinuousTransitions = "continuous_transitions_enabled"
+        const val KeyAccentColor = "accent_color"
+        const val KeyDynamicColor = "dynamic_color_enabled"
+        const val KeyListGradientBlur = "list_gradient_blur_enabled"
+        const val KeyPreservePitch = "preserve_pitch_enabled"
+        const val KeyLongPressSpeed = "long_press_speed_enabled"
     }
 }

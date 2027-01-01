@@ -5,6 +5,7 @@ import com.niki914.neomusic.data.model.QueueSource
 import com.niki914.neomusic.data.model.Session
 import com.niki914.neomusic.data.model.Song
 import com.niki914.neomusic.domain.model.AccountValidationState
+import com.niki914.neomusic.domain.model.DailySnapshot
 import com.niki914.neomusic.domain.model.DomainError
 import com.niki914.neomusic.domain.model.HomeActionError
 import com.niki914.neomusic.domain.model.HomeBlock
@@ -13,6 +14,7 @@ import com.niki914.neomusic.domain.model.HomeElement
 import com.niki914.neomusic.domain.model.HomeFeed
 import com.niki914.neomusic.domain.model.HomeHeroCard
 import com.niki914.neomusic.domain.model.HomeHeroCardKind
+import com.niki914.neomusic.domain.model.HomeImage
 import com.niki914.neomusic.domain.model.HomeQuickAction
 import com.niki914.neomusic.domain.model.HomeQuickActionResult
 import com.niki914.neomusic.domain.model.HomeResource
@@ -174,6 +176,63 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun fallbackHeroesSynthesizedWhenFeedHeroesEmpty() = runTest {
+        val harness = Harness()
+        harness.homeState.value = HomeState(
+            restored = true,
+            feed = HomeFeed(blocks = listOf(playlistBlock()), heroCards = emptyList()),
+            daily = DailySnapshot(date = "2026-01-01", tracks = listOf(track(1L), track(2L))),
+        )
+        val viewModel = harness.viewModel(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+
+        val heroes = viewModel.uiState.value.heroCards
+        assertEquals(2, heroes.size)
+        assertEquals(
+            HomeCardAction.QuickAction("quick:DAILY_SONGS", "每日推荐"),
+            heroes[0].action,
+        )
+        assertEquals(listOf("https://img/1.jpg", "https://img/2.jpg"), heroes[0].covers)
+        assertEquals(
+            HomeCardAction.Collection(CollectionKind.PLAYLIST, 123L, "每日歌单"),
+            heroes[1].action,
+        )
+    }
+
+    @Test
+    fun followedReleasesShelfExcluded() = runTest {
+        val harness = Harness()
+        val followed = HomeBlock(
+            blockCode = "HOMEPAGE_BLOCK_OLD_SUBSCRIBE_ARTIST_NEW",
+            uiElement = HomeElement(subTitle = HomeTextTitle("你关注的艺人新动向")),
+            creatives = listOf(
+                HomeCreative(
+                    resources = listOf(
+                        HomeResource(
+                            resourceType = "album",
+                            resourceId = "77",
+                            uiElement = HomeElement(
+                                mainTitle = HomeTextTitle("新专辑"),
+                                subTitle = HomeTextTitle("歌手甲"),
+                                image = HomeImage("https://img/77.jpg"),
+                            ),
+                        )
+                    )
+                )
+            ),
+        )
+        harness.homeState.value = HomeState(
+            restored = true,
+            followedReleases = followed,
+            followedReleasesError = "关注艺人加载失败",
+        )
+        val viewModel = harness.viewModel(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+
+        val shelves = viewModel.uiState.value.shelves
+        assertTrue(shelves.none { it.code == "HOMEPAGE_BLOCK_OLD_SUBSCRIBE_ARTIST_NEW" })
+        assertTrue(shelves.none { it.header.title.contains("关注") })
+    }
+
+    @Test
     fun emptyAndErrorProjection() = runTest {
         val harness = Harness()
         val viewModel = harness.viewModel(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
@@ -208,7 +267,6 @@ class HomeViewModelTest {
         viewModel.refresh()
         viewModel.retry()
         viewModel.retryBlock("HOMEPAGE_BLOCK_TOPLIST")
-        viewModel.retryBlock("HOMEPAGE_BLOCK_OLD_SUBSCRIBE_ARTIST_NEW")
         viewModel.retryBlock("HOMEPAGE_BLOCK_NEW_ALBUM_NEW_SONG_ALBUM")
         viewModel.retryBlock("HOMEPAGE_BLOCK_PLAYLIST_RCMD")
         viewModel.retryBlock("SOMETHING_UNKNOWN")
@@ -218,7 +276,6 @@ class HomeViewModelTest {
                 HomeIntent.Refresh(force = true),
                 HomeIntent.Retry(HomeRetrySource.FEED),
                 HomeIntent.Retry(HomeRetrySource.CHARTS),
-                HomeIntent.Retry(HomeRetrySource.FOLLOWED_RELEASES),
                 HomeIntent.Retry(HomeRetrySource.NEW_SONGS),
                 HomeIntent.Retry(HomeRetrySource.RECOMMENDATIONS),
                 HomeIntent.Retry(HomeRetrySource.FEED),

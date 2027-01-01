@@ -41,7 +41,7 @@ class AndroidKeystoreSessionCipher(
     private val keyAlias: String = DEFAULT_KEY_ALIAS,
 ) : SessionCipher {
     override fun encrypt(plaintext: ByteArray): ByteArray =
-        encryptWithKey(getOrCreateKey(), plaintext)
+        encryptWithProviderIv(getOrCreateKey(), plaintext)
 
     override fun decrypt(payload: ByteArray): ByteArray =
         decryptWithKey(getOrCreateKey(), payload)
@@ -80,6 +80,16 @@ internal class AesGcmSessionCipher(
         decryptWithKey(secretKey, payload)
 }
 
+internal class ProviderIvAesGcmSessionCipher(
+    private val secretKey: SecretKey,
+) : SessionCipher {
+    override fun encrypt(plaintext: ByteArray): ByteArray =
+        encryptWithProviderIv(secretKey, plaintext)
+
+    override fun decrypt(payload: ByteArray): ByteArray =
+        decryptWithKey(secretKey, payload)
+}
+
 private const val WIRE_VERSION: Byte = 0x01
 private const val IV_SIZE_BYTES = 12
 private const val TAG_SIZE_BITS = 128
@@ -94,12 +104,24 @@ private fun encryptWithKey(key: SecretKey, plaintext: ByteArray): ByteArray {
     val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
     cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_SIZE_BITS, iv))
     val ciphertext = cipher.doFinal(plaintext)
-    return ByteArray(1 + IV_SIZE_BYTES + ciphertext.size).also { payload ->
+    return payloadOf(iv, ciphertext)
+}
+
+private fun encryptWithProviderIv(key: SecretKey, plaintext: ByteArray): ByteArray {
+    val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
+    cipher.init(Cipher.ENCRYPT_MODE, key)
+    val iv = cipher.iv
+    require(iv.size == IV_SIZE_BYTES) { "Provider IV size ${iv.size}, expected $IV_SIZE_BYTES" }
+    val ciphertext = cipher.doFinal(plaintext)
+    return payloadOf(iv, ciphertext)
+}
+
+private fun payloadOf(iv: ByteArray, ciphertext: ByteArray): ByteArray =
+    ByteArray(1 + IV_SIZE_BYTES + ciphertext.size).also { payload ->
         payload[0] = WIRE_VERSION
         iv.copyInto(payload, destinationOffset = 1)
         ciphertext.copyInto(payload, destinationOffset = 1 + IV_SIZE_BYTES)
     }
-}
 
 private fun decryptWithKey(key: SecretKey, payload: ByteArray): ByteArray {
     if (payload.size < MIN_PAYLOAD_SIZE) {

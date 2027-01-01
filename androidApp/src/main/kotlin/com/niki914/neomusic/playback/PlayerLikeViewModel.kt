@@ -11,8 +11,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -52,6 +55,9 @@ class PlayerLikeViewModel(
 
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
+
+    private val _authRequired = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
+    val authRequired: SharedFlow<Unit> = _authRequired.asSharedFlow()
 
     private data class PendingWrite(val songId: Long, val userId: Long, val liked: Boolean)
 
@@ -95,13 +101,20 @@ class PlayerLikeViewModel(
         val account = accountState.value
         val uid = account.profile?.userId?.takeIf { it > 0L }
         if (account.validationState != AccountValidationState.VALID || uid == null) {
-            _messages.trySend(
-                when (account.validationState) {
-                    AccountValidationState.VALIDATING -> "登录状态加载中，请稍后重试"
-                    AccountValidationState.UNVERIFIED -> "暂时无法确认登录状态，请恢复网络后重试"
-                    else -> "请先登录网易云音乐"
-                },
-            )
+            if (uid == null &&
+                account.validationState != AccountValidationState.VALIDATING &&
+                account.validationState != AccountValidationState.UNVERIFIED
+            ) {
+                _authRequired.tryEmit(Unit)
+            } else {
+                _messages.trySend(
+                    when (account.validationState) {
+                        AccountValidationState.VALIDATING -> "登录状态加载中，请稍后重试"
+                        AccountValidationState.UNVERIFIED -> "暂时无法确认登录状态，请恢复网络后重试"
+                        else -> "请先登录网易云音乐"
+                    },
+                )
+            }
             return
         }
         if (pendingWrite.value?.let { it.songId == id && it.userId == uid } == true) return

@@ -41,9 +41,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -309,7 +311,7 @@ fun BoxScope.HomeRoute(
             }
         }
 
-        if (state.error != null) {
+        if (state.error != null && state.isEmpty) {
             item(key = "home_error") {
                 LoadFailure(
                     onRetry = { viewModel.retry() },
@@ -363,6 +365,24 @@ internal fun HomeLargeCard(
         }
         if (card.image !is HomeCardImage.ThreeCircles) CardShade()
         CardTitle(card.title, card.failed, onRetry)
+        Text(
+            text = "NeoMusic",
+            style = MaterialTheme.type.body.copy(
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-0.5).sp,
+                shadow = Shadow(
+                    color = Color.Black.copy(alpha = 0.25f),
+                    offset = Offset(0f, 1f),
+                    blurRadius = 2f,
+                ),
+            ),
+            color = Color.White.copy(alpha = 0.92f),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 8.dp, end = 11.dp)
+                .graphicsLayer { scaleX = 1.2f },
+        )
     }
 }
 

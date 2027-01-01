@@ -24,6 +24,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -37,7 +40,9 @@ import com.nevoit.material.core.component.BottomPopupMenuScope
 import com.nevoit.material.core.component.Icon
 import com.nevoit.material.theme.MaterialTheme
 import com.nevoit.material.theme.tokens.Springs
+import coil3.compose.AsyncImage
 import com.niki914.neomusic.R
+import com.niki914.neomusic.data.model.CollectionKind
 import com.niki914.neomusic.data.model.Song
 import com.niki914.neomusic.playback.PlayerLikeUiState
 import com.niki914.neomusic.playback.SleepTimer
@@ -61,12 +66,18 @@ fun BottomPopupMenuScope.SongMenuContent(
     onAddNext: () -> Unit = {},
     onAddToInsertQueue: () -> Unit = {},
     playerMenu: Boolean = false,
+    currentCollection: Pair<CollectionKind, Long>? = null,
+    currentCreditsSongId: Long? = null,
+    artistCovers: Map<Long, String> = emptyMap(),
 ) {
     fun navigate(finishBeforeAction: Boolean = true, action: () -> Unit) = dismissThen(
         SongMenuNavigationDelayMillis,
         finishBeforeAction = finishBeforeAction,
         action = action,
     )
+    fun navigateToCollection(target: Pair<CollectionKind, Long>, action: () -> Unit) {
+        if (currentCollection == target) dismiss() else navigate(action = action)
+    }
 
     val liked = likeState.songId == song.id && likeState.liked == true
     val likeEnabled = likeState.songId == song.id && !likeState.busy
@@ -83,12 +94,23 @@ fun BottomPopupMenuScope.SongMenuContent(
             onDismiss = { choosingArtist = false },
         ) {
             artists.forEach { (id, name) ->
+                val cover = artistCovers[id].orEmpty()
                 SongMenuItem(
                     text = name,
-                    icon = R.drawable.microphone_stand,
+                    icon = if (cover.isBlank()) R.drawable.microphone_stand else null,
                     color = contentColor,
+                    leadingContent = if (cover.isBlank()) null else {
+                        {
+                            AsyncImage(
+                                model = rememberCoverRequest(cover),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(40.dp).clip(CircleShape),
+                            )
+                        }
+                    },
                 ) {
-                    navigate { onOpenArtist(id, name) }
+                    navigateToCollection(CollectionKind.ARTIST to id) { onOpenArtist(id, name) }
                 }
             }
         }
@@ -161,7 +183,9 @@ fun BottomPopupMenuScope.SongMenuContent(
                 subtitle = song.album,
                 subtitleColor = contentVariantColor,
             ) {
-                navigate { onOpenAlbum(song.albumId, song.album) }
+                navigateToCollection(CollectionKind.ALBUM to song.albumId) {
+                    onOpenAlbum(song.albumId, song.album)
+                }
             }
             SongMenuItem(
                 text = "前往艺人",
@@ -173,7 +197,7 @@ fun BottomPopupMenuScope.SongMenuContent(
             ) {
                 if (artists.size == 1) {
                     val (id, name) = artists.single()
-                    navigate { onOpenArtist(id, name) }
+                    navigateToCollection(CollectionKind.ARTIST to id) { onOpenArtist(id, name) }
                 } else {
                     choosingArtist = true
                 }
@@ -195,12 +219,14 @@ fun BottomPopupMenuScope.SongMenuContent(
                     subtitleColor = contentVariantColor,
                 ) { choosingSleepTimer = true }
             }
-            SongMenuItem(
-                text = "查看制作人员",
-                icon = R.drawable.info_circle,
-                color = contentColor,
-            ) {
-                navigate { onOpenCredits(song) }
+            if (currentCreditsSongId != song.id) {
+                SongMenuItem(
+                    text = "查看制作人员",
+                    icon = R.drawable.info_circle,
+                    color = contentColor,
+                ) {
+                    navigate { onOpenCredits(song) }
+                }
             }
         }
     }

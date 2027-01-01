@@ -57,6 +57,7 @@ import com.niki914.neomusic.data.model.CollectionKind
 import com.niki914.neomusic.data.model.QueueSource
 import com.niki914.neomusic.data.model.SearchCandidate
 import com.niki914.neomusic.data.model.SearchCandidates
+import com.niki914.neomusic.data.model.Song
 import com.niki914.neomusic.data.model.albumDisplayTitle
 import com.niki914.neomusic.data.model.hasPendingInserts
 import com.niki914.neomusic.home.OpenCollection
@@ -86,6 +87,11 @@ internal fun SearchRoute(
     analysisStore: AudioAnalysisStore,
     visible: Boolean,
     onOpenCollection: OpenCollection,
+    likeStateFor: (Song) -> PlayerLikeUiState = { PlayerLikeUiState(songId = it.id, liked = null) },
+    onToggleLike: (Song) -> Unit = {},
+    onAddToPlaylist: (Song) -> Unit = {},
+    onOpenCredits: (Song) -> Unit = {},
+    listBlurEnabled: Boolean = true,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val currentSongId by remember(connection) {
@@ -193,16 +199,33 @@ internal fun SearchRoute(
         presentation,
         visible,
         onSubmit = submit,
+        blurEnabled = listBlurEnabled,
         listState = listState,
         homeState = homeState,
         homeContent = { opacity ->
             if (uiState.history.isEmpty()) {
                 item(key = "search-empty-prompt", span = { GridItemSpan(maxLineSpan) }) {
-                    Box(
+                    Column(
                         Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 360.dp)
                             .animateItem(tween(200), null, tween(200))
-                            .graphicsLayer { alpha = opacity() }) {
-                        StatusText("输入关键词搜索歌曲、艺人、专辑或歌单")
+                            .graphicsLayer { alpha = opacity() }
+                            .padding(horizontal = 24.dp, vertical = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            "无最近搜索",
+                            style = MaterialTheme.type.title3,
+                            color = MaterialTheme.colors.content,
+                        )
+                        VGap(6.dp)
+                        Text(
+                            "搜索歌曲、艺人、专辑或歌单",
+                            style = MaterialTheme.type.body,
+                            color = MaterialTheme.colors.contentVariant,
+                        )
                     }
                 }
             } else {
@@ -352,10 +375,8 @@ internal fun SearchRoute(
                             menuContent = {
                                 SongMenuContent(
                                     song = song,
-                                    likeState = PlayerLikeUiState(songId = song.id, liked = null, busy = false),
-                                    onToggleLike = {
-                                        Toast.makeText(context, "喜爱功能将在后续阶段接入", Toast.LENGTH_SHORT).show()
-                                    },
+                                    likeState = likeStateFor(song),
+                                    onToggleLike = { onToggleLike(song) },
                                     onShare = {
                                         val intent = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/plain"
@@ -366,18 +387,14 @@ internal fun SearchRoute(
                                         }
                                         context.startActivity(Intent.createChooser(intent, "分享歌曲"))
                                     },
-                                    onAddToPlaylist = {
-                                        Toast.makeText(context, "播放列表功能将在后续阶段接入", Toast.LENGTH_SHORT).show()
-                                    },
+                                    onAddToPlaylist = { onAddToPlaylist(song) },
                                     onOpenAlbum = { id, name ->
                                         onOpenCollection(CollectionKind.ALBUM, id, name, "", "", false)
                                     },
                                     onOpenArtist = { id, name ->
                                         onOpenCollection(CollectionKind.ARTIST, id, name, "", "", false)
                                     },
-                                    onOpenCredits = {
-                                        Toast.makeText(context, "制作人员页将在后续阶段接入", Toast.LENGTH_SHORT).show()
-                                    },
+                                    onOpenCredits = onOpenCredits,
                                     canInsertQueue = queueActions.first,
                                     hasInsertQueue = queueActions.second,
                                     onPlay = play,

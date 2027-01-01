@@ -37,7 +37,7 @@ vec3 treated(sampler2D source, vec2 coordinate) {
     color = applySaturation(color, 1.4);
     color = clamp(color, vec3(-0.752941), vec3(1.25098));
     // Updated Lyricify material reduces saturation again before composition. Original is 0.70.
-    color = applySaturation(color, 0.70);
+    color = applySaturation(color, 0.80);
     // Apply a non-linear plus darker black scrim. Makes it more like Apple Music.
     float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
     float brightnessCurve = pow(max(luminance, 0.0), 1.25);
@@ -115,7 +115,10 @@ void main() {
     float ordinaryWash = smoothstep(0.2, 0.8, 1.0 - vOrdinaryTexCoord.y);
     float lyricsWash = smoothstep(0.2, 0.8, 1.0 - vTexCoord.y);
     // Fade the warped wash out with the mesh so the fullscreen path matches at zero.
-    float wash = mix(ordinaryWash, lyricsWash, uLyricsModeMix) * 0.8;
+    float verticalWash = mix(ordinaryWash, lyricsWash, uLyricsModeMix);
+    float highlightLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    float highlightPull = smoothstep(0.45, 0.92, highlightLuma) * 0.28;
+    float wash = clamp(mix(0.20, 0.82, verticalWash) + highlightPull * (1.0 - verticalWash), 0.0, 0.88);
     color = mix(color, uBackdropWashColor, wash);
     outColor = vec4(clamp(color, 0.07, 0.97), 1.0);
 }

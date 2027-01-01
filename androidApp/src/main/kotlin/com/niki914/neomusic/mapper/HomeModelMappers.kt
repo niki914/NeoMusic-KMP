@@ -26,6 +26,7 @@ fun DomainPlaylist.toCirroPlaylist(): UiPlaylist = UiPlaylist(
     playCount = 0L,
     trackCount = trackCount,
     creator = creator,
+    isChart = isOfficialChart,
 )
 
 fun DomainHomeBlock.toCirroHomeBlock(
@@ -73,6 +74,7 @@ fun DomainHomeBlock.toCirroHomeBlock(
                         cover = cover,
                         trackCount = detail?.playlist?.trackCount ?: 0,
                         creator = resource.uiElement?.subTitle?.title.orEmpty(),
+                        isChart = isChart,
                     ),
                 )
             }
@@ -122,7 +124,7 @@ fun HomeState.toCirroDisplayBlocks(): List<UiHomeBlock> {
     }
 
     displayFeedBlocks.forEach(::add)
-    listOfNotNull(charts, followedReleases, newSongs).forEach(::add)
+    listOfNotNull(charts, newSongs).forEach(::add)
 
     if (recommendations.isNotEmpty()) {
         val shownIds = result.flatMap { block -> block.playlists.map { it.id } }.toSet()

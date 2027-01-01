@@ -97,6 +97,22 @@ class AndroidCredentialStoreTest {
     }
 
     @Test
+    fun providerGeneratedIvRoundTrips() {
+        val cipher = ProviderIvAesGcmSessionCipher(secretKey)
+        val plaintext = "session-plaintext".encodeToByteArray()
+
+        val payload = cipher.encrypt(plaintext)
+        val secondPayload = cipher.encrypt(plaintext)
+
+        assertTrue("payload must carry the v1 header", payload.isNotEmpty() && payload[0] == 0x01.toByte())
+        assertEquals(1 + 12 + plaintext.size + 16, payload.size)
+        assertFalse("provider IVs must differ per encryption", payload.contentEquals(secondPayload))
+        assertTrue(plaintext.contentEquals(cipher.decrypt(payload)))
+        assertTrue(plaintext.contentEquals(cipher.decrypt(secondPayload)))
+        assertTrue(plaintext.contentEquals(AesGcmSessionCipher(secretKey).decrypt(payload)))
+    }
+
+    @Test
     fun deletesCleanly() = runBlocking {
         val store = newStore()
         store.save(session)

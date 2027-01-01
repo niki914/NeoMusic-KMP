@@ -2,12 +2,21 @@ package com.niki914.neomusic.app
 
 import android.content.Context
 import com.niki914.neomusic.android.AndroidCredentialStore
+import com.niki914.neomusic.android.NeoMusicAndroidPaths
 import com.niki914.neomusic.android.NeoMusicAndroidRuntime
+import com.niki914.neomusic.data.LibrarySortPreferences
 import com.niki914.neomusic.data.PlayQueueStore
 import com.niki914.neomusic.data.PlaybackPreferencesStore
 import com.niki914.neomusic.data.PlaybackStore
 import com.niki914.neomusic.data.PlayerUiPreferences
+import com.niki914.neomusic.data.model.CollectionKind
+import com.niki914.neomusic.detail.ArtistShelfSection
+import com.niki914.neomusic.detail.ArtistShelfViewModel
+import com.niki914.neomusic.detail.CollectionViewModel
+import com.niki914.neomusic.detail.DisplayPageViewModel
 import com.niki914.neomusic.home.HomeViewModel
+import com.niki914.neomusic.library.LibraryViewModel
+import com.niki914.neomusic.login.QrLoginViewModel
 import com.niki914.neomusic.lyrics.data.KmpLyricsRepository
 import com.niki914.neomusic.palette.CoverPalette
 import com.niki914.neomusic.playback.AudioAnalysisStore
@@ -21,11 +30,16 @@ import com.niki914.neomusic.playback.PlayerLikeViewModel
 import com.niki914.neomusic.playback.PlayerUiController
 import com.niki914.neomusic.playback.SleepTimer
 import com.niki914.neomusic.search.SearchViewModel
+import com.niki914.neomusic.settings.CacheManager
+import com.niki914.neomusic.settings.CacheViewModel
+import com.niki914.neomusic.settings.SettingsViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import java.io.File
 
 class AppContainer private constructor(context: Context) {
 
@@ -48,6 +62,8 @@ class AppContainer private constructor(context: Context) {
         PlaybackPreferencesStore(runtime.musicStore.state, appScope)
 
     val playerUiPreferences: PlayerUiPreferences = PlayerUiPreferences(appContext)
+
+    val librarySortPreferences: LibrarySortPreferences = LibrarySortPreferences(appContext)
 
     val playerUiController: PlayerUiController = PlayerUiController()
 
@@ -111,8 +127,79 @@ class AppContainer private constructor(context: Context) {
         scope = appScope,
     )
 
+    val libraryViewModel: LibraryViewModel = LibraryViewModel(
+        accountStore = runtime.accountStore,
+        musicStore = runtime.musicStore,
+        artistStore = runtime.artistStore,
+        sortPreferences = librarySortPreferences,
+        scope = appScope,
+    )
+
+    val cacheManager: CacheManager = CacheManager(
+        context = appContext,
+        audio = audioCache,
+        lyricsDir = File(NeoMusicAndroidPaths.default(appContext).amllLyricsDir),
+    )
+
+    val cacheViewModel: CacheViewModel = CacheViewModel(cacheManager)
+
+    val settingsViewModel: SettingsViewModel = SettingsViewModel(
+        accountStore = runtime.accountStore,
+        musicStore = runtime.musicStore,
+        playbackPreferencesStore = preferencesStore,
+        uiPreferences = playerUiPreferences,
+        scope = appScope,
+    )
+
+    val qrLoginViewModel: QrLoginViewModel = QrLoginViewModel(
+        accountStore = runtime.accountStore,
+        scope = appScope,
+    )
+
+    fun createCollectionViewModel(
+        kind: CollectionKind,
+        id: Long,
+        titleHint: String = "",
+    ): CollectionViewModel = CollectionViewModel(
+        musicStore = runtime.musicStore,
+        artistStore = runtime.artistStore,
+        accountStore = runtime.accountStore,
+        catalogGateway = runtime.catalogGateway,
+        credentialProvider = { runBlocking { credentialStore.read()?.credential } },
+        kind = kind,
+        id = id,
+        titleHint = titleHint,
+        scope = appScope,
+    )
+
+    fun createDisplayPageViewModel(
+        pageKey: String,
+        titleHint: String = "",
+    ): DisplayPageViewModel = DisplayPageViewModel(
+        homeStore = runtime.homeStore,
+        pageKey = pageKey,
+        titleHint = titleHint,
+        scope = appScope,
+    )
+
+    fun createArtistShelfViewModel(
+        artistId: Long,
+        section: ArtistShelfSection,
+    ): ArtistShelfViewModel = ArtistShelfViewModel(
+        artistStore = runtime.artistStore,
+        artistId = artistId,
+        section = section,
+        scope = appScope,
+    )
+
     init {
         appScope.launch {
+            try {
+                runtime.musicStore.loadPreferences()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) { // githooks:ignore bare-catch
+            }
             try {
                 runtime.accountStore.restore()
             } catch (cancellation: CancellationException) {

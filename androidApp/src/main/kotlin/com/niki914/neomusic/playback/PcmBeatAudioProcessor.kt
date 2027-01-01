@@ -27,6 +27,9 @@ class PcmBeatAudioProcessor(
     private val history = DoubleArray(3 * InternalBands)
     private val slow = DoubleArray(InternalBands)
 
+    private var beatPeak = BeatPeakFloor
+    private var prevBeatEnergy = 0.0
+    private var beatEnvelope = 0.0
     private var writeIndex = 0
     private var totalFilled = 0
     private var sinceHop = 0
@@ -83,6 +86,9 @@ class PcmBeatAudioProcessor(
         ring.fill(0f)
         history.fill(0.0)
         slow.fill(0.0)
+        beatPeak = BeatPeakFloor
+        prevBeatEnergy = 0.0
+        beatEnvelope = 0.0
         writeIndex = 0
         totalFilled = 0
         sinceHop = 0
@@ -178,17 +184,38 @@ class PcmBeatAudioProcessor(
                 internal.toFloat()
             },
         )
-        val bands = spectrum.bands
-        val lanes = floatArrayOf(
-            bands[0],
-            bands[1],
-            (bands[2] + bands[3]) * 0.5f,
-            bands.average().toFloat(),
-        )
-        for (index in lanes.indices) lanes[index] = lanes[index].coerceIn(0f, 1f)
+        val pulse = updateBeatPulse(calibrated, clampedDt)
+        // WHY: PearMesh rotation shader scales solely by uImageScales.x and squares lanePower, so broadcast a unified beat pulse across all 4 lanes like Cirro
+        val lanes = floatArrayOf(pulse, pulse, pulse, pulse)
         lastSpectrum = spectrum
         lastPowerLanes = lanes
         output.publish(lanes, spectrum = spectrum)
+    }
+
+    private fun updateBeatPulse(calibrated: DoubleArray, dt: Double): Float {
+        val bass = maxOf(calibrated[0], calibrated[1])
+        val rawEnergy = 0.55 * bass + 0.30 * calibrated[2] + 0.15 * calibrated[3]
+        if (rawEnergy <= BeatSilenceFloor) {
+            prevBeatEnergy = 0.0
+            val decayAlpha = 1.0 - exp(-dt / BeatReleaseTau)
+            beatEnvelope *= (1.0 - decayAlpha)
+            if (beatEnvelope < 1e-4) beatEnvelope = 0.0
+            return clamp01(beatEnvelope).toFloat()
+        }
+        val peakDecay = 1.0 - exp(-dt / BeatPeakDecayTau)
+        beatPeak = if (rawEnergy > beatPeak) {
+            beatPeak + (rawEnergy - beatPeak) * BeatPeakAttack
+        } else {
+            maxOf(BeatPeakFloor, beatPeak + (rawEnergy - beatPeak) * peakDecay)
+        }
+        val normalized = clamp01(rawEnergy / beatPeak).pow(BeatGamma)
+        val onset = (rawEnergy - prevBeatEnergy).coerceAtLeast(0.0) * BeatOnsetBoost
+        prevBeatEnergy = rawEnergy
+        val target = clamp01(normalized * BeatBodyWeight + onset)
+        val tau = if (target > beatEnvelope) BeatAttackTau else BeatReleaseTau
+        val alpha = 1.0 - exp(-dt / tau)
+        beatEnvelope += (target - beatEnvelope) * alpha
+        return clamp01(beatEnvelope).toFloat()
     }
 
     private fun fft(real: DoubleArray, imaginary: DoubleArray) {
@@ -250,6 +277,15 @@ class PcmBeatAudioProcessor(
         const val SlowTau = 0.8
         const val DeadbandLow = 0.01
         const val DeadbandHigh = 0.06
+        const val BeatSilenceFloor = 1e-4
+        const val BeatPeakFloor = 0.32
+        const val BeatPeakAttack = 0.30
+        const val BeatPeakDecayTau = 2.4
+        const val BeatGamma = 0.72
+        const val BeatBodyWeight = 0.82
+        const val BeatOnsetBoost = 2.4
+        const val BeatAttackTau = 0.032
+        const val BeatReleaseTau = 0.14
         val BandEdgesHz = doubleArrayOf(20.0, 81.0, 170.0, 527.0, 1500.0, 4500.0, 10000.0)
         val WindowCalibration = doubleArrayOf(1.828, 1.765, 1.324, 1.351, 1.369, 1.424)
         val Gains = doubleArrayOf(0.706, 0.706, 0.433, 0.433, 0.339, 0.300)

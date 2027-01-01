@@ -5,9 +5,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import com.niki914.neomusic.R
 
-enum class LyricsTypeface {
-    System,
-    Inter,
+enum class LyricsTypeface(val displayName: String) {
+    System("系统默认"),
+    Inter("Inter"),
 }
 
 val LyricsFontFamily: FontFamily =

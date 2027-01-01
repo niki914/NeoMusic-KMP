@@ -42,6 +42,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -117,6 +118,8 @@ class PlaybackConnection internal constructor(
     val infiniteState = _infiniteState.asStateFlow()
     private val _infiniteMessages = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val infiniteMessages = _infiniteMessages.asSharedFlow()
+    private val _authRequired = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
+    val authRequired: SharedFlow<Unit> = _authRequired.asSharedFlow()
     private var infiniteJob: Job? = null
     private var infiniteGeneration = 0
     private var infinitePlaylistId: Long? = null
@@ -540,7 +543,7 @@ class PlaybackConnection internal constructor(
             }
             val uid = accountStore.state.value.profile?.userId
             if (uid == null || uid <= 0) {
-                _infiniteMessages.tryEmit("无限播放需要登录网易云音乐")
+                _authRequired.tryEmit(Unit)
                 return@launch
             }
             val current = liveQueue() ?: return@launch

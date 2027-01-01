@@ -1,6 +1,7 @@
 package com.niki914.neomusic.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -22,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -37,6 +40,7 @@ import com.nevoit.material.navigation.shape.deviceCornerShape
 import com.nevoit.material.theme.MaterialTheme
 import com.niki914.neomusic.data.PlaybackPreferencesStore
 import com.niki914.neomusic.data.PlayerUiPreferences
+import com.niki914.neomusic.data.model.Song
 import com.niki914.neomusic.lyrics.data.LyricsRepository
 import com.niki914.neomusic.lyrics.ui.internal.rendering.LocalLyricsRenderCache
 import com.niki914.neomusic.lyrics.ui.internal.rendering.LyricsRenderCache
@@ -50,7 +54,9 @@ import com.niki914.neomusic.playback.PlayerUnderlay
 import com.niki914.neomusic.playback.PreparePlayerArtwork
 import com.niki914.neomusic.playback.SleepTimer
 import com.niki914.neomusic.playback.rememberPlayerExpansionState
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.map
 
 private const val PlayerUnderlayScale = 0.92f
@@ -69,13 +75,45 @@ fun PlayerHostShell(
     onToggleLike: () -> Unit,
     onOpenArtist: (Long, String) -> Unit = { _, _ -> },
     onOpenAlbum: (Long, String) -> Unit = { _, _ -> },
+    onAddToPlaylist: (Song) -> Unit = {},
+    onOpenCredits: (Song) -> Unit = {},
+    sheetOpen: Boolean = false,
+    pageDarkStatusBarIcons: Boolean? = null,
+    barContainerColor: ColorProducer = rememberColorProducer(MaterialTheme.colors.cardBackground),
+    menuContainerColor: ColorProducer = rememberColorProducer(MaterialTheme.colors.elevatedCardBackground),
+    miniContentColor: ColorProducer = rememberColorProducer(MaterialTheme.colors.content),
+    miniVariantColor: ColorProducer = rememberColorProducer(MaterialTheme.colors.contentVariant),
+    miniPrimaryColor: ColorProducer = rememberColorProducer(MaterialTheme.colors.primary),
+    menuActionContainerColor: ColorProducer = rememberColorProducer(MaterialTheme.colors.menuActionBackground),
+    menuActionContentColor: ColorProducer = rememberColorProducer(MaterialTheme.colors.onMenuAction),
     modifier: Modifier = Modifier,
     bottomBar: (@Composable () -> Unit)? = null,
+    overlayContent: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val hasSong by remember(connection) {
         connection.state.map { it.song != null }.distinctUntilChanged()
     }.collectAsState(initial = connection.state.value.song != null)
+    // WHY: prefetch lyrics on track change even while collapsed in MiniPlayer so opening lyrics hits cache immediately
+    LaunchedEffect(connection, lyricsRepository) {
+        connection.state
+            .map { it.song }
+            .distinctUntilChangedBy { it?.id }
+            .collectLatest { nowPlaying ->
+                if (nowPlaying == null) return@collectLatest
+                val queue = connection.queue.value
+                val song = queue.entries.getOrNull(queue.currentIndex)?.song
+                    ?.takeIf { it.id == nowPlaying.id }
+                    ?: Song(
+                        id = nowPlaying.id,
+                        name = nowPlaying.title,
+                        artists = listOf(nowPlaying.artist).filter { it.isNotBlank() },
+                        cover = nowPlaying.cover.orEmpty(),
+                        explicit = nowPlaying.explicit,
+                    )
+                lyricsRepository.prefetch(song)
+            }
+    }
     var bottomOverlayHeightPx by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     val bottomPadding: Dp = if (hasSong || bottomBar != null) {
@@ -86,14 +124,13 @@ fun PlayerHostShell(
     val lyricsRenderCache = remember { LyricsRenderCache() }
 
     val navigationPageShape = deviceCornerShape()
-    val barContainerColor = MaterialTheme.colors.cardBackground
     val playerExpansion = rememberPlayerExpansionState(
         controller,
-        rememberColorProducer(barContainerColor),
+        barContainerColor,
     )
     PreparePlayerArtwork(playerExpansion, connection)
     StatusBarAppearance(
-        darkIcons = !MaterialTheme.darkTheme,
+        darkIcons = pageDarkStatusBarIcons ?: !MaterialTheme.darkTheme,
         player = playerExpansion,
     )
     val underlayScale = remember(playerExpansion, controller) {
@@ -132,15 +169,15 @@ fun PlayerHostShell(
             .drawBehind {
                 if (!controller.isExpanded && underlayScale() < 1f) drawRect(Color.Black)
             },
-        containerColor = rememberColorProducer(MaterialTheme.colors.elevatedCardBackground),
-        contentColor = rememberColorProducer(MaterialTheme.colors.content),
-        contentVariantColor = rememberColorProducer(MaterialTheme.colors.contentVariant),
-        actionContainerColor = rememberColorProducer(MaterialTheme.colors.menuActionBackground),
-        actionContentColor = rememberColorProducer(MaterialTheme.colors.onMenuAction),
+        containerColor = menuContainerColor,
+        contentColor = miniContentColor,
+        contentVariantColor = miniVariantColor,
+        actionContainerColor = menuActionContainerColor,
+        actionContentColor = menuActionContentColor,
     ) {
         ModalBottomDialogHost {
             PlayerUnderlay(
-                sleeping = controller.isExpanded,
+                sleeping = controller.isExpanded || sheetOpen,
                 modifier = playerUnderlay,
             ) {
                 Box(
@@ -166,7 +203,10 @@ fun PlayerHostShell(
                                     onClick = { controller.open() },
                                     onTogglePlay = { connection.togglePlayPause() },
                                     onSkipNext = { connection.skipToNext() },
-                                    containerColor = rememberColorProducer(barContainerColor),
+                                    containerColor = barContainerColor,
+                                    contentColor = miniContentColor,
+                                    contentVariantColor = miniVariantColor,
+                                    progressColor = miniPrimaryColor,
                                     expansion = playerExpansion,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -193,9 +233,12 @@ fun PlayerHostShell(
                     onToggleLike = onToggleLike,
                     onOpenArtist = onOpenArtist,
                     onOpenAlbum = onOpenAlbum,
+                    onAddToPlaylist = onAddToPlaylist,
+                    onOpenCredits = onOpenCredits,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+            if (overlayContent != null) { Box(Modifier.fillMaxSize()) { overlayContent() } }
         }
     }
 }

@@ -101,4 +101,17 @@ class PcmBeatAudioProcessorTest {
         val floats = FloatArray(samples.size) { output.float }
         assertTrue(samples.contentEquals(floats))
     }
+
+    @Test
+    fun moderateBassProducesStrongUnifiedBeatPulseLanes() {
+        val processor = processor(48_000)
+        val moderateBass = FloatArray(8192) { index ->
+            (0.35 * sin(2.0 * PI * 90.0 * index / 48_000)).toFloat()
+        }
+        feedFloat(processor, moderateBass)
+        val lanes = processor.lastPowerLanes
+        assertEquals(4, lanes.size)
+        assertTrue("expected unified strong beat pulse, got ${lanes.toList()}", lanes[0] > 0.5f)
+        assertTrue(lanes.all { it == lanes[0] })
+    }
 }

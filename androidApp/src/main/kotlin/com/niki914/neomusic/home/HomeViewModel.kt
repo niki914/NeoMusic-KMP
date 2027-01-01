@@ -213,7 +213,12 @@ class HomeViewModel(
     }
 
     private fun project(home: HomeState, account: AccountState): HomeUiState {
-        val heroes = home.heroCards.mapNotNull { home.toUiHomeCard(it) }
+        val domainHeroes = home.heroCards
+        val heroes = if (domainHeroes.isEmpty()) {
+            home.fallbackHeroCards()
+        } else {
+            domainHeroes.mapNotNull { home.toUiHomeCard(it) }
+        }
         val shelves = buildList<HomeShelfItem> {
             addAll(
                 home.toCirroDisplayBlocks().mapNotNull { block ->
@@ -270,7 +275,6 @@ class HomeViewModel(
                 }
             }
             addFailedShelfIfMissing(home.chartsError, "排行榜", "HOMEPAGE_BLOCK_TOPLIST", CollectionKind.PLAYLIST)
-            addFailedShelfIfMissing(home.followedReleasesError, "关注艺人新作", "HOMEPAGE_BLOCK_OLD_SUBSCRIBE_ARTIST_NEW", CollectionKind.ALBUM)
             addFailedShelfIfMissing(home.newSongsError, "新歌速递", "HOMEPAGE_BLOCK_NEW_ALBUM_NEW_SONG_ALBUM", CollectionKind.ALBUM)
         }
         val memory = home.toCirroMemoryPlaylists()
@@ -287,7 +291,6 @@ class HomeViewModel(
             home.feedError,
             home.recommendationsError,
             home.chartsError,
-            home.followedReleasesError,
             home.newSongsError,
             home.dailyError,
             home.styleDailyError,
@@ -402,11 +405,6 @@ class HomeViewModel(
     }
 }
 
-private fun coverCandidates(tracks: List<Track>, fallback: String?): List<String> =
-    (tracks.take(5).mapNotNull { it.artworkUrl } + listOfNotNull(fallback))
-        .filter { it.isNotEmpty() }
-        .distinct()
-
 private fun parseStationKey(rest: String): Pair<String, List<Long>> {
     val cardId = rest.substringBeforeLast(":", "")
     val ids = rest.substringAfterLast(":", "")
@@ -420,8 +418,6 @@ private fun retrySourceForCode(code: String): HomeRetrySource {
     return when {
         upper.contains("TOPLIST") || upper.contains("RANK") || upper.contains("CHART") ->
             HomeRetrySource.CHARTS
-        upper.contains("SUBSCRIBE_ARTIST") || upper.contains("FOLLOWED") ->
-            HomeRetrySource.FOLLOWED_RELEASES
         upper.contains("NEW_ALBUM_NEW_SONG") || upper.contains("NEW_SONG") || upper.contains("NEW_RELEASE") ->
             HomeRetrySource.NEW_SONGS
         upper.contains("PLAYLIST_RCMD") || upper.contains("MGC_PLAYLIST") || upper.contains("RECOMMEND") ->
