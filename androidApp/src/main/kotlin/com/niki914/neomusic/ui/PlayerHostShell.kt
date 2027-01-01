@@ -39,7 +39,6 @@ import com.nevoit.material.core.utility.rememberColorProducer
 import com.nevoit.material.navigation.shape.deviceCornerShape
 import com.nevoit.material.theme.MaterialTheme
 import com.niki914.neomusic.data.PlaybackPreferencesStore
-import com.niki914.neomusic.data.PlayerUiPreferences
 import com.niki914.neomusic.data.model.Song
 import com.niki914.neomusic.lyrics.data.LyricsRepository
 import com.niki914.neomusic.lyrics.ui.internal.rendering.LocalLyricsRenderCache
@@ -71,7 +70,6 @@ fun PlayerHostShell(
     lyricsRepository: LyricsRepository,
     sleepTimer: SleepTimer,
     preferencesStore: PlaybackPreferencesStore,
-    uiPreferences: PlayerUiPreferences,
     likeState: PlayerLikeUiState,
     onToggleLike: () -> Unit,
     onOpenArtist: (Long, String) -> Unit = { _, _ -> },
@@ -230,7 +228,6 @@ fun PlayerHostShell(
                     lyricsRepository = lyricsRepository,
                     sleepTimer = sleepTimer,
                     preferencesStore = preferencesStore,
-                    uiPreferences = uiPreferences,
                     likeState = likeState,
                     onToggleLike = onToggleLike,
                     onOpenArtist = onOpenArtist,

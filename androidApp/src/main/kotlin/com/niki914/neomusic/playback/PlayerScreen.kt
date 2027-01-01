@@ -1,7 +1,6 @@
 // githooks:ignore-file file-token-limit
 package com.niki914.neomusic.playback
 import android.content.Intent
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -82,7 +81,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -99,8 +97,6 @@ import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
 import com.niki914.neomusic.R
 import com.niki914.neomusic.data.PlaybackPreferencesStore
-import com.niki914.neomusic.data.PlayerControlStyle
-import com.niki914.neomusic.data.PlayerUiPreferences
 import com.niki914.neomusic.data.ResolvedAudioQuality
 import com.niki914.neomusic.data.model.AudioQuality
 import com.niki914.neomusic.data.model.Song
@@ -202,7 +198,6 @@ fun PlayerLayer(
     lyricsRepository: LyricsRepository,
     sleepTimer: SleepTimer,
     preferencesStore: PlaybackPreferencesStore,
-    uiPreferences: PlayerUiPreferences,
     likeState: PlayerLikeUiState,
     onToggleLike: () -> Unit,
     onOpenArtist: (Long, String) -> Unit = { _, _ -> },
@@ -260,7 +255,6 @@ fun PlayerLayer(
         lyricsRepository = lyricsRepository,
         sleepTimer = sleepTimer,
         preferencesStore = preferencesStore,
-        uiPreferences = uiPreferences,
         likeState = likeState,
         onToggleLike = onToggleLike,
         onOpenArtist = onOpenArtist,
@@ -292,7 +286,6 @@ private fun PlayerOverlay(
     lyricsRepository: LyricsRepository,
     sleepTimer: SleepTimer,
     preferencesStore: PlaybackPreferencesStore,
-    uiPreferences: PlayerUiPreferences,
     likeState: PlayerLikeUiState,
     onToggleLike: () -> Unit,
     onOpenArtist: (Long, String) -> Unit,
@@ -305,8 +298,6 @@ private fun PlayerOverlay(
     val seekState = remember(connection, song?.id) { PlayerSeekState() }
     LaunchedEffect(song) { if (song == null) controller.close() }
     if (song == null) return
-    val lyricsBlurEnabled by uiPreferences.lyricsBlurEnabled.collectAsState()
-    val playerControlStyle by uiPreferences.playerControlStyle.collectAsStateWithLifecycle()
     val cover = song.cover.orEmpty()
     val palettePresentation = expansion.palettePresentation
     val seed = palettePresentation.seed
@@ -625,7 +616,6 @@ private fun PlayerOverlay(
         val onTogglePlay = remember(connection) { { connection.togglePlayPause() } }
         val onPrevious = remember(connection) { { connection.skipToPrevious() } }
         val onNext = remember(connection) { { connection.skipToNext() } }
-        val onNextHoldChange = rememberFastForwardPress(connection)
         val onSeek = remember(connection) { { ms: Long -> connection.seekTo(ms) } }
         val onLyrics = remember { {} }
         val onQueue = remember { {} }
@@ -663,7 +653,6 @@ private fun PlayerOverlay(
                                         connection = connection,
                                         seekPreviewPosition = seekState.previewPosition,
                                         isSeeking = seekState.isDragging,
-                                        uiPreferences = uiPreferences,
                                         modifier = Modifier
                                             .padding(12.dp)
                                             .fillMaxSize(),
@@ -671,7 +660,6 @@ private fun PlayerOverlay(
                                         panelScale = lyricsScaleProducer,
                                         onContentReady = onLyricsReady,
                                         inputEnabled = lyricsVisible && controller.acceptsInput,
-                                        blurEnabled = lyricsBlurEnabled,
                                         anchor = lyricsAnchor,
                                     )
                                 }
@@ -803,27 +791,16 @@ private fun PlayerOverlay(
                         .height(80.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    when (playerControlStyle) {
-                        PlayerControlStyle.Default -> PlayerControls(
-                            isPlaying = isPlaying,
-                            onTogglePlay = onTogglePlay,
-                            onPrevious = onPrevious,
-                            onNext = onNext,
-                            onNextHoldChange = onNextHoldChange,
-                            buttonColor = buttonColor,
-                            buttonIconColor = buttonIconColor,
-                            playButtonColor = playButtonColor,
-                            playButtonIconColor = playButtonIconColor,
-                        )
-                        PlayerControlStyle.Immersive -> ImmersivePlayerControls(
-                            isPlaying = isPlaying,
-                            onTogglePlay = onTogglePlay,
-                            onPrevious = onPrevious,
-                            onNext = onNext,
-                            onNextHoldChange = onNextHoldChange,
-                            contentColor = playButtonColor,
-                        )
-                    }
+                    PlayerControls(
+                        isPlaying = isPlaying,
+                        onTogglePlay = onTogglePlay,
+                        onPrevious = onPrevious,
+                        onNext = onNext,
+                        buttonColor = buttonColor,
+                        buttonIconColor = buttonIconColor,
+                        playButtonColor = playButtonColor,
+                        playButtonIconColor = playButtonIconColor,
+                    )
                 }
                 VGap(36.dp)
                 Row(
@@ -1476,7 +1453,6 @@ internal fun PlayerControls(
     onTogglePlay: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
-    onNextHoldChange: ((Boolean) -> Unit)? = null,
     buttonColor: ColorProducer,
     buttonIconColor: ColorProducer,
     playButtonColor: ColorProducer,
@@ -1569,7 +1545,6 @@ internal fun PlayerControls(
                         nextMotion.play(scope)
                         onNext()
                     },
-                    onLongPressChange = onNextHoldChange,
                 ),
             contentAlignment = Alignment.Center,
         ) {

@@ -55,7 +55,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil3.compose.AsyncImage
-import com.nevoit.material.core.animation.LocalContinuousTransitionsEnabled
 import com.nevoit.material.core.component.Icon
 import com.nevoit.material.core.component.NavigationBar
 import com.nevoit.material.core.component.NavigationBarItem
@@ -70,7 +69,6 @@ import com.nevoit.material.navigation.shape.LocalDeviceCorners
 import com.nevoit.material.theme.MaterialTheme
 import com.nevoit.material.theme.ThemeMode
 import com.nevoit.material.theme.paletteColors
-import com.nevoit.material.theme.rememberSystemSeedColor
 import com.nevoit.material.theme.resolveDarkTheme
 import com.niki914.neomusic.app.AppContainer
 import com.niki914.neomusic.data.model.CollectionKind
@@ -204,19 +202,14 @@ class MainActivity : ComponentActivity() {
         val corners = DeviceCornerState()
 
         setContent {
-            val continuousTransitionsEnabled by container.playerUiPreferences.continuousTransitionsEnabled.collectAsState()
-            val accentColor by container.playerUiPreferences.accentColor.collectAsState()
-            val dynamicColorEnabled by container.playerUiPreferences.dynamicColorEnabled.collectAsState()
             val darkTheme = resolveDarkTheme(ThemeMode.SYSTEM)
-            val useDynamic = dynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-            val systemSeedColor = if (useDynamic) rememberSystemSeedColor() else accentColor.color
-            val themeColors = remember(darkTheme, systemSeedColor, useDynamic) {
-                paletteColors(isDark = darkTheme, accent = systemSeedColor, dynamic = useDynamic)
+            val themeColors = remember(darkTheme) {
+                paletteColors(isDark = darkTheme)
             }
 
             MaterialTheme(darkTheme = darkTheme, colors = themeColors) {
                 RequestNotificationPermissionOnce()
-                MainAppContent(container = container, corners = corners, continuousTransitionsEnabled = continuousTransitionsEnabled)
+                MainAppContent(container = container, corners = corners)
             }
         }
 
@@ -236,7 +229,6 @@ class MainActivity : ComponentActivity() {
 private fun MainAppContent(
     container: AppContainer,
     corners: DeviceCornerState,
-    continuousTransitionsEnabled: Boolean,
 ) {
     val context = LocalContext.current
     val memoryNavigationScope = rememberCoroutineScope()
@@ -258,7 +250,6 @@ private fun MainAppContent(
 
     val likeState by container.playerLikeViewModel.state.collectAsState()
     val libraryState by container.libraryViewModel.uiState.collectAsState()
-    val listGradientBlurEnabled by container.playerUiPreferences.listGradientBlurEnabled.collectAsState()
 
     val likeStateFor: (Song) -> PlayerLikeUiState = remember(libraryState.likedIds) {
         { song ->
@@ -394,7 +385,6 @@ private fun MainAppContent(
 
     CompositionLocalProvider(
         LocalDeviceCorners provides corners,
-        LocalContinuousTransitionsEnabled provides continuousTransitionsEnabled,
         LocalOpenDescriptionSheet provides { text, html ->
             descriptionSheetHtml = html
             descriptionSheetText = text
@@ -411,7 +401,6 @@ private fun MainAppContent(
             singController = container.singController,
             sleepTimer = container.sleepTimer,
             preferencesStore = container.preferencesStore,
-            uiPreferences = container.playerUiPreferences,
             likeState = likeState,
             onToggleLike = container.playerLikeViewModel::toggle,
             onOpenArtist = { artistId, name ->
@@ -471,11 +460,8 @@ private fun MainAppContent(
                     SettingsScreen(
                         viewModel = container.settingsViewModel,
                         cacheViewModel = container.cacheViewModel,
-                        uiPreferences = container.playerUiPreferences,
                         onOpenQrLogin = { qrLoginOpen = true },
                         onBack = { settingsOpen = false },
-                        previewConnection = container.playbackConnection,
-                        previewPalette = container.coverPalette,
                     )
                 }
                 descriptionSheetText?.let { text ->
@@ -486,7 +472,6 @@ private fun MainAppContent(
                             descriptionSheetText = null
                             descriptionSheetHtml = null
                         },
-                        listBlurEnabled = listGradientBlurEnabled,
                     )
                 }
                 artistDetailsRequest?.let { request ->
@@ -494,7 +479,6 @@ private fun MainAppContent(
                         request = request,
                         onDismissed = { artistDetailsRequest = null },
                         palette = container.coverPalette,
-                        listBlurEnabled = listGradientBlurEnabled,
                     )
                 }
                 addToPlaylistSong?.let { song ->
@@ -628,7 +612,6 @@ private fun MainAppContent(
                             onOpenLibrarySongs = { navigate(MainDestination.LibrarySongs) },
                             onOpenSettings = { settingsOpen = true },
                             onOpenLogin = { qrLoginOpen = true },
-                            listBlurEnabled = listGradientBlurEnabled,
                         )
                     }
 
@@ -875,7 +858,6 @@ private fun BoxScope.MainTabs(
     onOpenLibrarySongs: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenLogin: () -> Unit,
-    listBlurEnabled: Boolean,
 ) {
     val homeState by container.homeViewModel.uiState.collectAsState()
     val avatarUrl = (homeState.session as? Session.LoggedIn)?.profile?.avatarUrl?.takeIf { it.isNotBlank() }
@@ -929,7 +911,6 @@ private fun BoxScope.MainTabs(
                 onToggleLike = onToggleLike,
                 onAddToPlaylist = onAddToPlaylist,
                 onOpenCredits = onOpenCredits,
-                listBlurEnabled = listBlurEnabled,
             )
         }
     }

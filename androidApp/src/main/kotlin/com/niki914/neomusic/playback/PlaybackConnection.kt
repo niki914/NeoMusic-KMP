@@ -132,8 +132,6 @@ class PlaybackConnection internal constructor(
     private var advanceAfterRecommendations = false
 
     private var controller: MediaController? = null
-    private var temporarySpeed: TemporaryPlaybackSpeed? = null
-
     private var positionDiscontinuity = 0L
 
     private var playIntentPending = false
@@ -310,18 +308,6 @@ class PlaybackConnection internal constructor(
                     }
                         .onSuccess { controller ->
                             this@PlaybackConnection.controller = controller
-                            temporarySpeed = TemporaryPlaybackSpeed(
-                                read = {
-                                    controller.takeIf { it.isConnected && it.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH) }
-                                        ?.playbackParameters
-                                },
-                                write = { controller.playbackParameters = it },
-                                scope = CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate),
-                                elapsedRealtime = SystemClock::elapsedRealtime,
-                                // WHY: PlaybackPreferencesStore has no switch for these two yet, so upstream defaults stay pinned here
-                                preservePitch = { true },
-                                progressiveAcceleration = { true },
-                            )
                             val queue = queueStore.queue.value
                             controller.restorePlayback(queueStore.snapshot())
                             controller.repeatMode = queue.repeatMode()
@@ -764,10 +750,6 @@ class PlaybackConnection internal constructor(
             controller.repeatMode = reordered.repeatMode()
             queueStore.set(reordered)
         }
-    }
-
-    internal fun setFastForward(owner: Any, pressed: Boolean) {
-        if (pressed) temporarySpeed?.begin(owner) else temporarySpeed?.end(owner)
     }
 
     // WHY: playWhenReady is stable intent during buffering, while isPlaying toggles with STATE_BUFFERING

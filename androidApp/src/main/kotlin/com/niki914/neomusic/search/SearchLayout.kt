@@ -138,7 +138,6 @@ internal fun SearchLayout(
     visible: Boolean,
     onSubmit: () -> Unit,
     listState: LazyGridState = rememberLazyGridState(),
-    blurEnabled: Boolean = true,
     homeState: LazyGridState = rememberLazyGridState(),
     homeContent: LazyGridScope.(opacity: () -> Float) -> Unit = {},
     content: LazyGridScope.() -> Unit,
@@ -294,7 +293,7 @@ internal fun SearchLayout(
         )
     }
     val contentPresent = presentation.active || controlsPresent
-    val activeBlurEnabled = blurEnabled && !idle && contentPresent
+    val activeBlurEnabled = !idle && contentPresent
     val useListBlur = activeBlurEnabled && isListTopBlurSupported()
     val blurHeight = controlsBottom + 24.dp
     val pageBackground = MaterialTheme.colors.pageBackground
@@ -315,7 +314,7 @@ internal fun SearchLayout(
     }
     val homeTopShadeAlpha = rememberTopShadeAlpha(idle && showHomeTopShade)
     val listBlur = if (idle) {
-        Modifier.xiaomiListTopBlur(enabled = blurEnabled) { homeTopShadeAlpha.value }
+        Modifier.xiaomiListTopBlur() { homeTopShadeAlpha.value }
     } else {
         Modifier
             .listTopBlur(

@@ -12,10 +12,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.niki914.neomusic.lyrics.core.model.ISyncedLine
 import com.niki914.neomusic.lyrics.core.model.SyncedLyrics
 import com.niki914.neomusic.lyrics.core.model.karaoke.KaraokeAlignment
@@ -30,7 +30,6 @@ import com.niki914.neomusic.lyrics.ui.composable.list.rememberLyricsLazyListStat
 import com.niki914.neomusic.lyrics.ui.composable.lyrics.KaraokeLyricsView
 import com.niki914.neomusic.lyrics.ui.composable.lyrics.LyricsAnchor
 import com.niki914.neomusic.lyrics.ui.composable.lyrics.LyricsFade
-import com.niki914.neomusic.data.PlayerUiPreferences
 import com.niki914.neomusic.playback.PlaybackConnection
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -49,22 +48,16 @@ fun LyricsPanel(
     connection: PlaybackConnection,
     seekPreviewPosition: State<Long?>,
     isSeeking: State<Boolean>,
-    uiPreferences: PlayerUiPreferences,
     modifier: Modifier = Modifier,
     panelAlpha: () -> Float = { 1f },
     panelScale: () -> Float = { 1f },
     onContentReady: () -> Unit = {},
     inputEnabled: Boolean = true,
-    blurEnabled: Boolean = true,
     anchor: LyricsAnchor = LyricsAnchor.Fraction(0.3f),
 ) {
     val listState = key(songId) { rememberLyricsLazyListState() }
     val position = rememberLyricsPosition(connection)
     val seeking by isSeeking
-    val fontScale by uiPreferences.lyricsFontScale.collectAsStateWithLifecycle()
-    val typeface by uiPreferences.lyricsTypeface.collectAsStateWithLifecycle()
-    val waitForBackgroundVocals by uiPreferences.lyricsWaitForBackgroundVocals.collectAsStateWithLifecycle()
-    val lyricsTranslationEnabled by uiPreferences.lyricsTranslationEnabled.collectAsStateWithLifecycle()
     val playbackDiscontinuity = remember(position) { { position.discontinuity } }
 
     val latestReady = rememberUpdatedState(onContentReady)
@@ -92,23 +85,23 @@ fun LyricsPanel(
     val textColor = Color.White
 
     Box(modifier = modifier) {
-        val model = remember(lyrics, songId, lyricsTranslationEnabled) {
-            lyrics.toSyncedLyrics(songId, includeTranslation = lyricsTranslationEnabled)
+        val model = remember(lyrics, songId) {
+            lyrics.toSyncedLyrics(songId, includeTranslation = true)
         }
         KaraokeLyricsView(
             listState = listState,
             lyrics = model,
             currentPosition = currentPosition,
-            waitForBackgroundVocals = waitForBackgroundVocals,
+            waitForBackgroundVocals = false,
             playbackDiscontinuity = playbackDiscontinuity,
             isSeeking = seeking,
             inputEnabled = inputEnabled,
-            useBlurEffect = blurEnabled,
+            useBlurEffect = true,
             onLineClicked = onLineClicked,
             onLinePressed = onLinePressed,
             textColor = textColor,
-            fontScale = fontScale,
-            fontFamily = typeface.fontFamily,
+            fontScale = 1f,
+            fontFamily = FontFamily.Default,
             anchor = anchor,
             bottomFade = LyricsFade.Fraction(0.2f),
             scrollChain = LyricsScrollSpring,

@@ -8,7 +8,6 @@ import com.niki914.neomusic.data.LibrarySortPreferences
 import com.niki914.neomusic.data.PlayQueueStore
 import com.niki914.neomusic.data.PlaybackPreferencesStore
 import com.niki914.neomusic.data.PlaybackStore
-import com.niki914.neomusic.data.PlayerUiPreferences
 import com.niki914.neomusic.data.model.CollectionKind
 import com.niki914.neomusic.detail.ArtistShelfSection
 import com.niki914.neomusic.detail.ArtistShelfViewModel
@@ -66,7 +65,6 @@ class AppContainer private constructor(context: Context) {
     val preferencesStore: PlaybackPreferencesStore =
         PlaybackPreferencesStore(runtime.musicStore.state, appScope)
 
-    val playerUiPreferences: PlayerUiPreferences = PlayerUiPreferences(appContext)
 
     val librarySortPreferences: LibrarySortPreferences = LibrarySortPreferences(appContext)
 
@@ -174,7 +172,6 @@ class AppContainer private constructor(context: Context) {
         accountStore = runtime.accountStore,
         musicStore = runtime.musicStore,
         playbackPreferencesStore = preferencesStore,
-        uiPreferences = playerUiPreferences,
         scope = appScope,
     )
 
