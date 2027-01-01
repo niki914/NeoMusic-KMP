@@ -1,3 +1,4 @@
+// githooks:ignore-file file-token-limit
 package com.niki914.neomusic.protocol.transport
 
 import com.niki914.neomusic.domain.model.AuthCredential
@@ -49,6 +50,12 @@ internal data class PreparedHttpRequest(
     val body: String,
     val credential: AuthCredential?,
     val snapshot: CookieSnapshot,
+)
+
+internal data class WeapiRawResponse(
+    val envelope: JsonObject,
+    val setCookieHeaders: List<String>,
+    val finalUrl: Url,
 )
 
 data class RawHttpResponse(
@@ -124,6 +131,30 @@ class NeteaseHttpClient(
             val prepared = prepareWeapiRequest(path, fields, credential)
             try {
                 return parseAndValidateEnvelope(validatedBytes(prepared, retryTls), requiresAuthFor301 = false)
+            } catch (e: DomainError.EmptyResponse) {
+                if (attempt + 1 >= attempts) throw e
+                delayMillis(180L * (attempt + 1))
+            }
+        }
+        throw DomainError.InvalidResponse()
+    }
+
+    internal suspend fun weapiRawWithHeaders(
+        path: String,
+        fields: Map<String, JsonElement> = emptyMap(),
+        credential: AuthCredential? = null,
+        retryEmptyResponse: Boolean = true,
+        retryTls: Boolean = false,
+    ): WeapiRawResponse {
+        val attempts = if (retryEmptyResponse) 3 else 1
+        for (attempt in 0 until attempts) {
+            currentCoroutineContext().ensureActive()
+            val prepared = prepareWeapiRequest(path, fields, credential)
+            try {
+                val raw = validatedRaw(prepared, retryTls)
+                val envelope = parseJsonObject(raw.bytes) ?: throw DomainError.InvalidResponse()
+                envelope.strictInt("code") ?: throw DomainError.InvalidResponse()
+                return WeapiRawResponse(envelope, raw.setCookieHeaders, raw.finalUrl)
             } catch (e: DomainError.EmptyResponse) {
                 if (attempt + 1 >= attempts) throw e
                 delayMillis(180L * (attempt + 1))
@@ -270,17 +301,27 @@ class NeteaseHttpClient(
         return PreparedHttpRequest(url, headers, WeapiCodec.encodePayload(JsonObject(payload)), credential, snapshot)
     }
 
-    private suspend fun validatedBytes(prepared: PreparedHttpRequest, retryTls: Boolean): ByteArray {
+    private data class ValidatedRaw(
+        val bytes: ByteArray,
+        val setCookieHeaders: List<String>,
+        val finalUrl: Url,
+    )
+
+    private suspend fun validatedBytes(prepared: PreparedHttpRequest, retryTls: Boolean): ByteArray =
+        validatedRaw(prepared, retryTls).bytes
+
+    private suspend fun validatedRaw(prepared: PreparedHttpRequest, retryTls: Boolean): ValidatedRaw {
         val (response, finalUrl) = postWithRedirectsAndTlsRetry(prepared, retryTls)
         currentCoroutineContext().ensureActive()
+        val setCookieHeaders = response.headers.getAll(HttpHeaders.SetCookie).orEmpty()
         if (sameOrigin(prepared.url, finalUrl)) {
-            sessionCookieJar.accept(prepared.credential, prepared.snapshot.generation, finalUrl, response.headers.getAll(HttpHeaders.SetCookie).orEmpty())
+            sessionCookieJar.accept(prepared.credential, prepared.snapshot.generation, finalUrl, setCookieHeaders)
         }
         val status = response.status.value
         if (status !in 200..299) throw if (status == 401) DomainError.AuthenticationRequired else DomainError.Http(status)
         val bytes = response.readRawBytes()
         if (bytes.isEmpty()) throw DomainError.EmptyResponse(status)
-        return bytes
+        return ValidatedRaw(bytes, setCookieHeaders, finalUrl)
     }
 
     private suspend fun postWithRedirectsAndTlsRetry(prepared: PreparedHttpRequest, retryTls: Boolean): Pair<HttpResponse, Url> {

@@ -1,0 +1,973 @@
+{
+  "upstream_repo": "niki914/Cirro",
+  "pinned_commit": "094f8660dbaea17f3039679d564c9be123cbaa16",
+  "groups": [
+    "p2a",
+    "p2b",
+    "p4",
+    "p5"
+  ],
+  "file_count": 137,
+  "files": [
+    {
+      "group": "p2a",
+      "upstream_path": "shapes/src/main/kotlin/com/kyant/shapes/Capsule.kt",
+      "local_path": "androidApp/src/main/java/com/kyant/shapes/Capsule.kt",
+      "sha256": "ee57794225d76f5c6e032975429faa74c5729d14e6c007be588e0be680faa491",
+      "bytes": 1505
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "shapes/src/main/kotlin/com/kyant/shapes/ContinuousCornerPoints.kt",
+      "local_path": "androidApp/src/main/java/com/kyant/shapes/ContinuousCornerPoints.kt",
+      "sha256": "effb383c9d1fd9bcf4cb1485a6c02e60c570986148d7d13e3828b8d97f5fc6de",
+      "bytes": 1914
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "shapes/src/main/kotlin/com/kyant/shapes/Convexify.kt",
+      "local_path": "androidApp/src/main/java/com/kyant/shapes/Convexify.kt",
+      "sha256": "85f5a48a8c8cedf337a93ce7c1f1c067840e495c0ffb782e98a96d0e1dad36c8",
+      "bytes": 7873
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "shapes/src/main/kotlin/com/kyant/shapes/Copy.kt",
+      "local_path": "androidApp/src/main/java/com/kyant/shapes/Copy.kt",
+      "sha256": "62da2fe4643eec7f30cf06cad585056cc0c724cbf6009ac73dde2f6ce48845db",
+      "bytes": 4035
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "shapes/src/main/kotlin/com/kyant/shapes/Lerp.kt",
+      "local_path": "androidApp/src/main/java/com/kyant/shapes/Lerp.kt",
+      "sha256": "300c5b9ea0f99f7b10198a5ca55f2791116366a98df47d79c59fd6b52cc61614",
+      "bytes": 3801
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "shapes/src/main/kotlin/com/kyant/shapes/Rectangle.kt",
+      "local_path": "androidApp/src/main/java/com/kyant/shapes/Rectangle.kt",
+      "sha256": "53857c50093eb7f49280c912474b20da55fe35068450f88c907a74d452bab350",
+      "bytes": 918
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "shapes/src/main/kotlin/com/kyant/shapes/RectangleCornerRadii.kt",
+      "local_path": "androidApp/src/main/java/com/kyant/shapes/RectangleCornerRadii.kt",
+      "sha256": "5c99760d794038a59d0d0c23d9434f32fb86fa27459cecee36d9a740e1ae800f",
+      "bytes": 755
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "shapes/src/main/kotlin/com/kyant/shapes/RoundedCornerStyle.kt",
+      "local_path": "androidApp/src/main/java/com/kyant/shapes/RoundedCornerStyle.kt",
+      "sha256": "56aeff00e18ddbabfc466b9888a963211d96a9d87dd16b58943379c5da87af30",
+      "bytes": 89
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "shapes/src/main/kotlin/com/kyant/shapes/RoundedRectangle.kt",
+      "local_path": "androidApp/src/main/java/com/kyant/shapes/RoundedRectangle.kt",
+      "sha256": "8fdf2af701d001d2609e90e3c9d2bcdf3fb11ba26d88d1dcdc3041d0d094658c",
+      "bytes": 2213
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "shapes/src/main/kotlin/com/kyant/shapes/RoundedRectangleOutline.kt",
+      "local_path": "androidApp/src/main/java/com/kyant/shapes/RoundedRectangleOutline.kt",
+      "sha256": "849b34b924d7944d6df39dd86692349289c362055f923eb43b6561dce692fc3a",
+      "bytes": 5636
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "shapes/src/main/kotlin/com/kyant/shapes/RoundedRectangularShape.kt",
+      "local_path": "androidApp/src/main/java/com/kyant/shapes/RoundedRectangularShape.kt",
+      "sha256": "7d53657de0794062391e4df19be312bf1ab3c4a421c84b19be7d0a37c478358e",
+      "bytes": 667
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "shapes/src/main/kotlin/com/kyant/shapes/UnevenRoundedRectangle.kt",
+      "local_path": "androidApp/src/main/java/com/kyant/shapes/UnevenRoundedRectangle.kt",
+      "sha256": "19a7a054b6cbab08514fba9bd276048760432934a7e6b4c0d0d52b82e966a430",
+      "bytes": 4258
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "shapes/LICENSE",
+      "local_path": "androidApp/licenses/shapes-LICENSE",
+      "sha256": "16a47a85a8cb1e113fb45f7cde7cd9df4846d5f3dc5dd216f7109e9991fee7f7",
+      "bytes": 10750
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "LICENSE",
+      "local_path": "androidApp/licenses/cirro-LICENSE",
+      "sha256": "ffcca38841adb694b6f380647e15f17c446a4d1656fed51a1e2041d064c94cc8",
+      "bytes": 4563
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/KineticExponentialDecay.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/KineticExponentialDecay.kt",
+      "sha256": "88f74c444475ad5c4b533781e7e2556205de42a920a88b8315b6d7400dd81f98",
+      "bytes": 1797
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/KineticFling.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/KineticFling.kt",
+      "sha256": "9e50dc7e88e2a05d63048cf7e2878fb317e5154fef020e4c10586c11e45e3852",
+      "bytes": 2659
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/KineticLazyColumn.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/KineticLazyColumn.kt",
+      "sha256": "52c1070c0092f3934ba64f2c4ac94ec42eb1652cebf6c98bd42c7019f4db337d",
+      "bytes": 7134
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/KineticLazyGrid.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/KineticLazyGrid.kt",
+      "sha256": "1bc660eb983d83d8658759bcebe08c9f10e6f81dae9610bce38d6d9a22470abd",
+      "bytes": 9209
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/KineticLazyStaggeredGrid.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/KineticLazyStaggeredGrid.kt",
+      "sha256": "ff608d243d5facf2696c818dc837ecfee564baa24eb43a526df15a81c46af242",
+      "bytes": 9985
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/KineticPager.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/KineticPager.kt",
+      "sha256": "70767c9d2af82c27e4394b8bcc36d7e1ccc3dcb6004d2684e3d79514dc482322",
+      "bytes": 10946
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/indicator/KineticScrollIndicator.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/indicator/KineticScrollIndicator.kt",
+      "sha256": "2fe63675f1246fb330ce08c56f0ddf3c1d888b0dc9a505f928370d5e9da46015",
+      "bytes": 10618
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/indicator/LocalScrollIndicatorColor.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/indicator/LocalScrollIndicatorColor.kt",
+      "sha256": "6f108adf9681a9c47a434a1b10e3aa3dd0bb99d40fb63fce7720c1be66b23e32",
+      "bytes": 897
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/indicator/ScrollIndicatorDrag.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/indicator/ScrollIndicatorDrag.kt",
+      "sha256": "1d703051c257fca20ea5bb4dfbbac01aa4cd7206470504f552a0df61bc2e60d8",
+      "bytes": 13841
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/indicator/ScrollIndicatorGeometry.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/indicator/ScrollIndicatorGeometry.kt",
+      "sha256": "65e85d6355a35ac65b1f02d1a01c25ab249ee15f92c0d97c8e727bf9c629dc8f",
+      "bytes": 4217
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/indicator/ScrollIndicatorSpec.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/indicator/ScrollIndicatorSpec.kt",
+      "sha256": "600160a19c785e831445db854c241433dc4b414e0f749b92e43d9046d7a7d620",
+      "bytes": 7915
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/internal/ClickThroughScrollableArea.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/internal/ClickThroughScrollableArea.kt",
+      "sha256": "1873d0019bdf1d36ebbf5611e682059bdfe212867a228737ef1791b2083aae5f",
+      "bytes": 23790
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/internal/OverscrollableScrollableState.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/internal/OverscrollableScrollableState.kt",
+      "sha256": "a47dc50d9075d21fc0371792809702522fa3723fb460bcc4fa84c895c4590946",
+      "bytes": 1975
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/internal/gestures/ClickThroughScrollableNode.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/internal/gestures/ClickThroughScrollableNode.kt",
+      "sha256": "f0d5d8cb45c799321f017f01475b90db63d0271b13319356f00bdb6b0604b13b",
+      "bytes": 16166
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/internal/gestures/TrackedDefaultFlingBehavior.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/internal/gestures/TrackedDefaultFlingBehavior.kt",
+      "sha256": "026b0659a113041dac6b152237c9ed7e6c2fa44983be2244f331dccb07974ee4",
+      "bytes": 3611
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/internal/gestures/snapping/TrackedSnapFlingBehavior.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/internal/gestures/snapping/TrackedSnapFlingBehavior.kt",
+      "sha256": "130a6ad43668c9a3df2259fde40a138ece00db74375819a7ba9acaa0456d27cb",
+      "bytes": 17356
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/internal/indicator/AccumulatedLayoutMetrics.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/internal/indicator/AccumulatedLayoutMetrics.kt",
+      "sha256": "49ab77f0d34c960dbac4fa0d9a13ca1b5cf6d729132e35483bc7ca401706122c",
+      "bytes": 14654
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/internal/indicator/ContainerScrollIndicator.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/internal/indicator/ContainerScrollIndicator.kt",
+      "sha256": "cf31116b428a1582b1cb7b4e017094e8ec486dfa6915f49805f5f9f911fd1f0e",
+      "bytes": 1662
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/internal/lazy/ClickThroughLazyList.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/internal/lazy/ClickThroughLazyList.kt",
+      "sha256": "ecdb2db2744abc59a8b2a2a322808f6f4533655a1dc0f14ac2fcb528c685e021",
+      "bytes": 22086
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/internal/lazy/grid/ClickThroughLazyGrid.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/internal/lazy/grid/ClickThroughLazyGrid.kt",
+      "sha256": "9b2b46eec28e85975fff88592a6f43e6f75e58681474a70881bbd76ab23a855a",
+      "bytes": 23995
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/internal/lazy/staggeredgrid/ClickThroughLazyStaggeredGrid.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/internal/lazy/staggeredgrid/ClickThroughLazyStaggeredGrid.kt",
+      "sha256": "7980ff02e017a515eb1c087c724a57030a30d26d0e9a63b54fb555903f8f427a",
+      "bytes": 6538
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/internal/pager/ClickThroughLazyLayoutPager.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/internal/pager/ClickThroughLazyLayoutPager.kt",
+      "sha256": "3e3e2cc295bed6461bd85d2cefbf569caf22639843ea833e9f913c40134fdfc5",
+      "bytes": 13257
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/overscroll/OffsetOverscrollEffect.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/overscroll/OffsetOverscrollEffect.kt",
+      "sha256": "71b1772119b3dd20081d35369e7a5df69dc149ea6cf109a29528ca12e65582ae",
+      "bytes": 11018
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/overscroll/OverscrollVisualOffset.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/overscroll/OverscrollVisualOffset.kt",
+      "sha256": "11533a9edd4e3c34702bd07d16005074c2c9905977f5259d8bc47897ab13ce31",
+      "bytes": 722
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/overscroll/RememberOffsetOverscroll.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/overscroll/RememberOffsetOverscroll.kt",
+      "sha256": "23c230eba55a89ede10c51cd4db6a9e3dfee9232d48b7d24c4010f200bfdc746",
+      "bytes": 8285
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/overscroll/util/NoOpShape.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/overscroll/util/NoOpShape.kt",
+      "sha256": "b0e1158fd6a81b2426daa6cd12572dc12afed8e9b84d1a8fc464c34f417e5132",
+      "bytes": 588
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/overscroll/util/ProgressConverter.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/overscroll/util/ProgressConverter.kt",
+      "sha256": "7ffbea491c094f688c4992603d4f142412a4c8485d755e77bf52f7e7799492d0",
+      "bytes": 284
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/overscroll/util/SingleLayout.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/overscroll/util/SingleLayout.kt",
+      "sha256": "ed5462c791103338bf8bd5b28913a434904cb73cd47343350c780c9801031824",
+      "bytes": 3220
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/overscroll/util/SpaceVectorConverter.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/overscroll/util/SpaceVectorConverter.kt",
+      "sha256": "d727352b85e558a862e86c81aabfa48ad36b1c620e2d61f81a9249d2e4fdf8ef",
+      "bytes": 1993
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/snap/KineticSnapFlingBehavior.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/snap/KineticSnapFlingBehavior.kt",
+      "sha256": "f5fb176b7e83c3a1e9f649a9570c34cf4bfbc39964716fece07c242a677307d6",
+      "bytes": 17339
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/snap/PlannedSnapTarget.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/snap/PlannedSnapTarget.kt",
+      "sha256": "25dab02b08081ba5f87acd8ed4b94652d73a56eab45b0d4e963bb42750328a62",
+      "bytes": 3565
+    },
+    {
+      "group": "p2a",
+      "upstream_path": "app/src/main/java/com/nevoit/kinetic/layout/snap/RetargetedDecaySpec.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/kinetic/layout/snap/RetargetedDecaySpec.kt",
+      "sha256": "19a6583f9eab46677e33474139b672516b4e849de171638ae961e8e5bbefb6ea",
+      "bytes": 6121
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/clip/CornerMaskClip.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/clip/CornerMaskClip.kt",
+      "sha256": "91a73ac0b9015cf6a001ce6da6ec105b96f0d4d7cfb9c36042beb4dfee0b4471",
+      "bytes": 17183
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/clip/GpuCornerCoverage.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/clip/GpuCornerCoverage.kt",
+      "sha256": "9349f64ec27adf940515a9f9621f25322ea6d5a952d2755b51d75cd4577cd1b1",
+      "bytes": 7412
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/animation/ContinuousTransitions.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/animation/ContinuousTransitions.kt",
+      "sha256": "6b607c0db609430ccca66aaf808a34767be2d9c6e6abebb5de815b1d397e6921",
+      "bytes": 176
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/animation/PremultipliedColor.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/animation/PremultipliedColor.kt",
+      "sha256": "de0335e2e7a2a381d6b7d3f933e96022ca2b8901a498e1f87d50525dbe25eefe",
+      "bytes": 1720
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/animation/PressAnimatable.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/animation/PressAnimatable.kt",
+      "sha256": "661a03ae7635ca11a8bb85c85204511277ad6507b7b50bc423131f4de72c7136",
+      "bytes": 5765
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/animation/Spring.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/animation/Spring.kt",
+      "sha256": "4a8e9c0b937093873e330570301fc8af952038cefd15d5a753b7b3a1e372ce99",
+      "bytes": 841
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/BottomSheet.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/BottomSheet.kt",
+      "sha256": "e161c992eb1ce5c4dcbb9e815da1d4a2a7c5587a37d0904aafdc888eb7b4e21f",
+      "bytes": 5061
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/BottomSheetBackDispatcher.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/BottomSheetBackDispatcher.kt",
+      "sha256": "bbef78a44bb50b5ed4bafd7f5af5a944ee6e50f9dc956ed6b1624fae890289bb",
+      "bytes": 2740
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/Button.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/Button.kt",
+      "sha256": "3b7b512416a7a1425ca936123fccf07c20566f1f976e0f8cdf838d8a5df945fa",
+      "bytes": 7000
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/CircleIconButton.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/CircleIconButton.kt",
+      "sha256": "1e0579bb97646e31dc37954cf3f7a53711b3a8fac50772cb837e919f79ba12e0",
+      "bytes": 2688
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/Divider.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/Divider.kt",
+      "sha256": "9c43815a1048673713be484892983579ce6bbe732c1d7e610a4ca05be081b1fd",
+      "bytes": 2016
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/Gap.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/Gap.kt",
+      "sha256": "b53703c383e508c8940c6435291527762b24c5b23fda9da6631c1060ed632c43",
+      "bytes": 531
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/Icon.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/Icon.kt",
+      "sha256": "0484f35d8267daaddb165b880f5e6f2ca85b5f7e432068c0df5aa260b60bbd37",
+      "bytes": 4033
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/InternalIcons.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/InternalIcons.kt",
+      "sha256": "cdebe2cb26240f48db32031dc77c413c1696135d9769660c97995b2febd02e0e",
+      "bytes": 3157
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/ModalTopBar.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/ModalTopBar.kt",
+      "sha256": "90339997a4e045195ca0e76dce05384558ddb8526fdb5fee97939bf365d370a0",
+      "bytes": 5173
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/PageHeader.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/PageHeader.kt",
+      "sha256": "010a8cbd1a6337401b8724d74aa466d690e0247baf51bbe51ee0a174def7238e",
+      "bytes": 1454
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/Surface.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/Surface.kt",
+      "sha256": "df43c27cf6e16048b2506af138a6025a2cb91d3151fda6c7bacbe3440457e5de",
+      "bytes": 884
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/Switch.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/Switch.kt",
+      "sha256": "4d1c4fca23c6397df74e4aec20038f7419db5011c9f8d204d24238015730c1bf",
+      "bytes": 4914
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/Text.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/Text.kt",
+      "sha256": "c231c0cd7ab254af55645e75609acd24c772419e6da8bc5d75e49068398162c7",
+      "bytes": 5635
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/WavyLinearProgress.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/WavyLinearProgress.kt",
+      "sha256": "5915ea2e4ca645dd6b11166c6b5123b5a92c7aedc0b88301ce25a03f2c06fc80",
+      "bytes": 11535
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/interaction/AlphaIndication.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/interaction/AlphaIndication.kt",
+      "sha256": "f3fa5ffed35330002b274275fffbdc62d5553cf8832670dd0fdaa2342d01b031",
+      "bytes": 3181
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/interaction/DimIndication.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/interaction/DimIndication.kt",
+      "sha256": "6e626e767468ce3423a4f59eb11d14c03d1dc45bbece9d530627d9be72b0bfa5",
+      "bytes": 5558
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/interaction/Fling.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/interaction/Fling.kt",
+      "sha256": "3714cf8a2f71eb0db50968d89cc981f7cba2fdf05f1272f9b15e08a6df1b7f7a",
+      "bytes": 4607
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/interaction/Pressable.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/interaction/Pressable.kt",
+      "sha256": "08e432f132e31a10edd830ffe07ea16fa0e4c0e63264021e6c57d84f0eb771a6",
+      "bytes": 8063
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/interaction/SnapFling.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/interaction/SnapFling.kt",
+      "sha256": "b729f2125f3e506a82168295bcb71f99648cf374998698057c4b5ddcd04a9b24",
+      "bytes": 5733
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/layout/LazyScrollState.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/layout/LazyScrollState.kt",
+      "sha256": "0485e7c070d32d47f634af121e9a07bbbc9caabb9de3b5e99c0952ba0f06db9b",
+      "bytes": 1469
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/layout/ListStack.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/layout/ListStack.kt",
+      "sha256": "5be022010cd2192c236c419583549c5c6a6f5d9ddea628ae547033f30d5483dd",
+      "bytes": 36041
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/layout/LocalOverscrollVisualOffset.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/layout/LocalOverscrollVisualOffset.kt",
+      "sha256": "e7790d4592f773b7a49065f694155e22fee23a27d7b1797862858765bbd2cd31",
+      "bytes": 521
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/layout/OverlayScrollIndicator.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/layout/OverlayScrollIndicator.kt",
+      "sha256": "9e8459fca2d754aa323c31882f2b3cc3ddf8f86c92463f4e22773256d8d62dd6",
+      "bytes": 1502
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/layout/VerticalStack.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/layout/VerticalStack.kt",
+      "sha256": "f127e7626daff4a93571ad42e6ea864d7e6410853f8a4a4b08db1e6920495bdf",
+      "bytes": 3908
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/material/GlassSdf.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/material/GlassSdf.kt",
+      "sha256": "d80269149a92f3111c88bebd4fbf690e6f4109e41028161cf8d7976bdc9c5acd",
+      "bytes": 3327
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/material/MaterialRecipeRenderEffect.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/material/MaterialRecipeRenderEffect.kt",
+      "sha256": "fd16d55e4da59feb90e4391e7f92a50a98e2210f3750f9b0f1afc30154acd4f7",
+      "bytes": 1485
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/material/MaterialRecipes.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/material/MaterialRecipes.kt",
+      "sha256": "e2515baa8497ce39d9c07b3a726e4088b34802f1e4dc5e87504289aa39485480",
+      "bytes": 3960
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/material/RuntimeShaderRenderEffect.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/material/RuntimeShaderRenderEffect.kt",
+      "sha256": "3fcc9530983c2e5b733310cdacacb528f2bcec12d5b8834b1bb4da6086dede32",
+      "bytes": 542
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/material/Shader.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/material/Shader.kt",
+      "sha256": "a912a6dd08bf448059d572ce040c6678ace7c86f41cb47923742e46ae7418462",
+      "bytes": 1418
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/modifier/BlurInputScale.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/modifier/BlurInputScale.kt",
+      "sha256": "189b4aeef67d598e8f05103e9366ac56852d3ec10a8d01cabac3b7e56ae0365c",
+      "bytes": 852
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/modifier/DrawBackground.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/modifier/DrawBackground.kt",
+      "sha256": "44dd1f04410b2e11360371eb5bb1c11a7bd1909bdebf92e3a0d3fc50275f3095",
+      "bytes": 1122
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/modifier/Marquee.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/modifier/Marquee.kt",
+      "sha256": "b9cc34d29ac6a88fa4000a1e2d813bb146cc0f1d74fbceb78e18c934d27e5e69",
+      "bytes": 16508
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/modifier/ProgressiveBlur.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/modifier/ProgressiveBlur.kt",
+      "sha256": "b1a4a48fa048124c34c1747d32599143130f06fb1de4b125fcde173be6f81ad3",
+      "bytes": 5958
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/modifier/ProgressiveBlurShader.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/modifier/ProgressiveBlurShader.kt",
+      "sha256": "d1256cc27edd023e96642906b93773a55533faf3429d28ead36c705fd08f53d1",
+      "bytes": 3376
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/modifier/SmoothGradient.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/modifier/SmoothGradient.kt",
+      "sha256": "42fd3c8b6e8b3e6692998229b267a6cc7bdc1d03e190f0b178a0f6f6a9acf8aa",
+      "bytes": 2318
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/modifier/ThenIf.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/modifier/ThenIf.kt",
+      "sha256": "e9114bce12630819cd48af1100ecef0d536f45ba346b7e8f5949ec2b5f4b779a",
+      "bytes": 220
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/utility/Animatable.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/utility/Animatable.kt",
+      "sha256": "89a0fc48c70915d9b6cfced363591c571d6dc0f003d08692ded80e69ddf4be8e",
+      "bytes": 202
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/utility/ClearBackground.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/utility/ClearBackground.kt",
+      "sha256": "65bd990794faf5077f45a2dc584e415fc35d4f516bc20512372cedb1d70d793d",
+      "bytes": 144
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/utility/ColorProducer.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/utility/ColorProducer.kt",
+      "sha256": "bd6e83b4e594c14f5130742f549f031f991b2f0f0d6a306d2e083c5c09b726b5",
+      "bytes": 910
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/utility/Spacers.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/utility/Spacers.kt",
+      "sha256": "5cdc02c8c577d77d4e01d838421c5044b7185171f662271dd86bc2706500aee2",
+      "bytes": 499
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/navigation/shape/ClipShape.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/navigation/shape/ClipShape.kt",
+      "sha256": "eae857630ed108a90e8a53fe97bce29ef52f80da928fcee759afffb3059403ee",
+      "bytes": 12140
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/navigation/shape/DeviceCornerShape.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/navigation/shape/DeviceCornerShape.kt",
+      "sha256": "6affbd8059b38e1b45431737eacecf956e39eab8c9ae93a2f1600c189480e5c4",
+      "bytes": 3903
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/navigation/shape/G3RoundedRectShape.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/navigation/shape/G3RoundedRectShape.kt",
+      "sha256": "67077563a911e25d975612ba23de44503a359134a01886084e09cea724b4c3c0",
+      "bytes": 26039
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/theme/Colors.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/theme/Colors.kt",
+      "sha256": "b6812da57988824d8b06a50f6646532bae261a9b845da4c1aac6b5a92106b853",
+      "bytes": 11019
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/theme/MaterialShapes.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/theme/MaterialShapes.kt",
+      "sha256": "66ed1b51e2c627aaf80ebd452aa2e0ad5398f50ecebc270e40b372128de5eb86",
+      "bytes": 23772
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/theme/MaterialTheme.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/theme/MaterialTheme.kt",
+      "sha256": "6b1a39d49a3543d65c496582d70397a542241f028b3625f61f4f3677d8bc8a43",
+      "bytes": 2197
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/theme/Palette.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/theme/Palette.kt",
+      "sha256": "2620aaaf3f9b694051f6d18916f03bb4a8ede30783ac296727ad2bf627e680e6",
+      "bytes": 3527
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/theme/Specs.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/theme/Specs.kt",
+      "sha256": "f04729e7e87a2f75477cea8dc2241c444d082ed3eb225b09b27d7ba4ae97ae96",
+      "bytes": 1196
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/theme/SystemSeedColor.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/theme/SystemSeedColor.kt",
+      "sha256": "a7caa915e5d80da1a21d2a11e1e2d5dbc577b7a74ddb56a134ea47bbf5039c54",
+      "bytes": 1240
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/theme/ThemeMode.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/theme/ThemeMode.kt",
+      "sha256": "9fdb9e6e287a95fc97c8afc05e356d5286b4f0ff50d889cb1bbf87dcd258c030",
+      "bytes": 581
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/theme/Type.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/theme/Type.kt",
+      "sha256": "d1181b3295af184658ef27847cc30f86743bb20a835999e6641e64d0dbf6a74e",
+      "bytes": 4738
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/theme/local/Colors.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/theme/local/Colors.kt",
+      "sha256": "d751d8c0c28b9723669d6135a059f79e434d17ebfe16bf40c91e57c78b88ab87",
+      "bytes": 232
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/theme/local/DarkTheme.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/theme/local/DarkTheme.kt",
+      "sha256": "9ba6eacad1cd461175be8c3bd8dfb5615f34a9c3748e8182aeeafd6ea9c4a34b",
+      "bytes": 155
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/theme/local/Specs.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/theme/local/Specs.kt",
+      "sha256": "ea005b05a53f93912d959daedf240e97d286f2308a327330a2abbc872a8239bf",
+      "bytes": 235
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/theme/local/Type.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/theme/local/Type.kt",
+      "sha256": "50a4ff6a3a5217b39d58adb0bca9fa75e4b2b838ff6916fc71f12fab75b586f1",
+      "bytes": 1161
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/theme/tokens/Color.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/theme/tokens/Color.kt",
+      "sha256": "0e487db5c64a0d4dc12f1dff0d3b46696d96fe000e1690a6a15028e80f8fe849",
+      "bytes": 8584
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/theme/tokens/Springs.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/theme/tokens/Springs.kt",
+      "sha256": "79e584f1d89980ffdea433ec86eb640ad4cfc5322025d090f63096e0f454fa4d",
+      "bytes": 1380
+    },
+    {
+      "group": "p2b",
+      "upstream_path": "app/src/main/java/com/nevoit/material/theme/utility/Color.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/theme/utility/Color.kt",
+      "sha256": "90d49cb69268c4ef544c9736ddb08434bc4819d23acf5fffde5522df1feee33e",
+      "bytes": 1859
+    },
+    {
+      "group": "p4",
+      "upstream_path": "reorderable/src/main/kotlin/sh/calvin/reorderable/DragGestureDetector.kt",
+      "local_path": "androidApp/src/main/java/sh/calvin/reorderable/DragGestureDetector.kt",
+      "sha256": "8ba21a47c2b090de1eaa42a35e5e11e06234680d953dd078b0b7854439aa9934",
+      "bytes": 1443
+    },
+    {
+      "group": "p4",
+      "upstream_path": "reorderable/src/main/kotlin/sh/calvin/reorderable/ReorderableLazyCollection.kt",
+      "local_path": "androidApp/src/main/java/sh/calvin/reorderable/ReorderableLazyCollection.kt",
+      "sha256": "d73d89553925fb76109d3de749f513f5d6b468a8f9eb5b4299b1a00e7ac1617a",
+      "bytes": 36041
+    },
+    {
+      "group": "p4",
+      "upstream_path": "reorderable/src/main/kotlin/sh/calvin/reorderable/ReorderableLazyGrid.kt",
+      "local_path": "androidApp/src/main/java/sh/calvin/reorderable/ReorderableLazyGrid.kt",
+      "sha256": "44477012c1586fa64c57202215306f20c00d9ad18f1a46536365ac66a4126648",
+      "bytes": 11120
+    },
+    {
+      "group": "p4",
+      "upstream_path": "reorderable/src/main/kotlin/sh/calvin/reorderable/ReorderableLazyList.kt",
+      "local_path": "androidApp/src/main/java/sh/calvin/reorderable/ReorderableLazyList.kt",
+      "sha256": "062f8ed0b91e8438ed6a8bebadc587d9988e02ca37f3315589083192a5a0d412",
+      "bytes": 18795
+    },
+    {
+      "group": "p4",
+      "upstream_path": "reorderable/src/main/kotlin/sh/calvin/reorderable/ReorderableLazyStaggeredGrid.kt",
+      "local_path": "androidApp/src/main/java/sh/calvin/reorderable/ReorderableLazyStaggeredGrid.kt",
+      "sha256": "bd5ef8085c938950cd6a4ef0de9a675966dd2876c5545334435c8b77b3e12b48",
+      "bytes": 11610
+    },
+    {
+      "group": "p4",
+      "upstream_path": "reorderable/src/main/kotlin/sh/calvin/reorderable/ReorderableList.kt",
+      "local_path": "androidApp/src/main/java/sh/calvin/reorderable/ReorderableList.kt",
+      "sha256": "73ba6785dc7267db8574acb19a1a83d1680107c15c48e42b2c77f08fedadb53a",
+      "bytes": 18385
+    },
+    {
+      "group": "p4",
+      "upstream_path": "reorderable/src/main/kotlin/sh/calvin/reorderable/Scroller.kt",
+      "local_path": "androidApp/src/main/java/sh/calvin/reorderable/Scroller.kt",
+      "sha256": "ceed2adf11de843f5b4e0318df7d65e4d9d8f7637cc506ee5261e7365e6d3505",
+      "bytes": 7192
+    },
+    {
+      "group": "p4",
+      "upstream_path": "reorderable/src/main/kotlin/sh/calvin/reorderable/draggable.kt",
+      "local_path": "androidApp/src/main/java/sh/calvin/reorderable/draggable.kt",
+      "sha256": "af014b45bcd60394340ce187144fb44126bd43c63ccefa2b903194451daab0b4",
+      "bytes": 3227
+    },
+    {
+      "group": "p4",
+      "upstream_path": "reorderable/src/main/kotlin/sh/calvin/reorderable/util.kt",
+      "local_path": "androidApp/src/main/java/sh/calvin/reorderable/util.kt",
+      "sha256": "651aa79a502402d1e447e494df630950e61c2f539b7ab43d8ffae6f511a3cf90",
+      "bytes": 2918
+    },
+    {
+      "group": "p4",
+      "upstream_path": "reorderable/LICENSE",
+      "local_path": "androidApp/licenses/reorderable-LICENSE",
+      "sha256": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6",
+      "bytes": 11558
+    },
+    {
+      "group": "p4",
+      "upstream_path": "reorderable/LICENSE.upstream",
+      "local_path": "androidApp/licenses/reorderable-LICENSE.upstream",
+      "sha256": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6",
+      "bytes": 11558
+    },
+    {
+      "group": "p4",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/BottomPopupMenu.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/BottomPopupMenu.kt",
+      "sha256": "1d6647e5fb345fea3f8a4f097cafb5fb0c783955b4842d882a4ea9cd269cb42e",
+      "bytes": 58064
+    },
+    {
+      "group": "p4",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/BottomPopupMenuNavigation.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/BottomPopupMenuNavigation.kt",
+      "sha256": "9f997bad3bb228996d377e598503d913b29a903462a0f42299f2730d117800cc",
+      "bytes": 2206
+    },
+    {
+      "group": "p4",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/ModalBottomDialog.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/ModalBottomDialog.kt",
+      "sha256": "9defbadf818abd11ae08d67c378ba181a8323b1668f4a791530f403f6d750e16",
+      "bytes": 10808
+    },
+    {
+      "group": "p4",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/ModalBottomDialogHost.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/ModalBottomDialogHost.kt",
+      "sha256": "c77f7a4fa877c383203f6b82ba720ef1631b6078da3b5080d8a35cdb9013913f",
+      "bytes": 6648
+    },
+    {
+      "group": "p4",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/PopupLayer.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/PopupLayer.kt",
+      "sha256": "39bf8e3fcd5fa34e7b19632294d4eb11764880a6c614fe3df151a24e43356a7c",
+      "bytes": 31942
+    },
+    {
+      "group": "p4",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/PopupMenu.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/PopupMenu.kt",
+      "sha256": "671198d4dff3be231ad3b5777dc44bf5804a417c09dc2fa6bdc1a99b3bebe193",
+      "bytes": 47453,
+      "adapted": "decouple-checkmark-vector"
+    },
+    {
+      "group": "p4",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/PopupMenuShadow.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/PopupMenuShadow.kt",
+      "sha256": "9c4bb0930711a97b3f14533c67ff6d250474297dd1a230b99a14de8d18091406",
+      "bytes": 4672
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/MaterialShapeButton.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/MaterialShapeButton.kt",
+      "sha256": "506d3497e271c7b62d0d600f69c9ddb2052bec9c67d12edeb170eb7603d3bb37",
+      "bytes": 2353
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/NavigationBar.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/NavigationBar.kt",
+      "sha256": "5af01cddca564665ca83eb0c49e441a800cc14862c787471ecb44872c53f25e7",
+      "bytes": 12718
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/SegmentedControl.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/SegmentedControl.kt",
+      "sha256": "8ffa834d6ae9e2fe3399905953eb386f29f793445bdf2289c02b736457f459a1",
+      "bytes": 4512
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/navigation/CrossfadeNavContainer.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/navigation/CrossfadeNavContainer.kt",
+      "sha256": "b78bcab6a6b2b2f83e3a49d3e98fca205c824d271b89ebefd740dc5fc2d82f8b",
+      "bytes": 3901
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/navigation/NavigationCaller.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/navigation/NavigationCaller.kt",
+      "sha256": "4c0d1a4d0fb71bc4e1fc55b3e67909630e5c012ce0cfbf13b2b93384684da9de",
+      "bytes": 21440
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/navigation/NavigationCallerInput.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/navigation/NavigationCallerInput.kt",
+      "sha256": "2469d63ca5aaa49ee1f82617e26b572057e92d6ab7758ee22e74e18a07a74b62",
+      "bytes": 4017
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/navigation/NavigationHost.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/navigation/NavigationHost.kt",
+      "sha256": "eae33f4fe74db778480d574489f8bd00834cfe54dde288cf79ea4e4c48f81270",
+      "bytes": 42721
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/navigation/Navigator.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/navigation/Navigator.kt",
+      "sha256": "76a31f4529791e99c1766e84fce8702bef8ab1f0a94fe2c80a28458e6e4a7523",
+      "bytes": 7368
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/navigation/PageViewModelStores.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/navigation/PageViewModelStores.kt",
+      "sha256": "0a2444153112e4e3bc38600a9a29238bfd2cddc694cd2aa4706bca3b736f55ab",
+      "bytes": 962
+    }
+  ]
+}

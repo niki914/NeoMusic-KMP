@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 1:1 port of NeoMusicIcon.icon Bars.svg: 5 capsule bars rotated 38
+         degrees, scaled so the rotated bars span 68dp centred at (54, 54)
+         inside the adaptive-icon safe zone. Paths are unrotated capsule
+         rects (rx = width/2) centred on (54, 54); the group applies the
+         same rotate(38) as the SVG. -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="38">
+        <path
+            android:fillColor="#000000"
+            android:pathData="M22.697,44.386 L22.697,63.614 a3.019,3.019 0 0 0 6.038,0 L28.735,44.386 a3.019,3.019 0 0 0 -6.038,0 Z" />
+        <path
+            android:fillColor="#000000"
+            android:pathData="M31.707,33.704 L31.707,74.296 a5.434,5.434 0 0 0 10.868,0 L42.575,33.704 a5.434,5.434 0 0 0 -10.868,0 Z" />
+        <path
+            android:fillColor="#000000"
+            android:pathData="M45.547,29.199 L45.547,78.801 a8.453,8.453 0 0 0 16.905,0 L62.453,29.199 a8.453,8.453 0 0 0 -16.905,0 Z" />
+        <path
+            android:fillColor="#000000"
+            android:pathData="M65.425,33.704 L65.425,74.296 a5.434,5.434 0 0 0 10.868,0 L76.293,33.704 a5.434,5.434 0 0 0 -10.868,0 Z" />
+        <path
+            android:fillColor="#000000"
+            android:pathData="M79.265,44.386 L79.265,63.614 a3.019,3.019 0 0 0 6.038,0 L85.303,44.386 a3.019,3.019 0 0 0 -6.038,0 Z" />
+    </group>
+</vector>

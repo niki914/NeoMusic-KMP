@@ -29,6 +29,8 @@ actual fun createNeteaseHttpEngine(): HttpClientEngine = OkHttp.create {
     }
 }
 
+actual fun createRawHttpEngine(): HttpClientEngine = OkHttp.create {}
+
 private fun isCertTrustError(error: Throwable): Boolean {
     var current: Throwable? = error
     while (current != null) {

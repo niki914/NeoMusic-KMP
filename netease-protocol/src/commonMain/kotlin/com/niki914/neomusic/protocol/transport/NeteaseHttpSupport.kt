@@ -117,7 +117,7 @@ internal fun isBusinessMessageText(message: String): Boolean =
 private fun isGenericSuccessMessage(message: String): Boolean =
     message.trim().lowercase() in GENERIC_SUCCESS_MESSAGES
 
-private fun parseJsonObject(bytes: ByteArray): JsonObject? = try {
+internal fun parseJsonObject(bytes: ByteArray): JsonObject? = try {
     Json.parseToJsonElement(bytes.decodeToString()) as? JsonObject
 } catch (_: SerializationException) {
     null
@@ -125,11 +125,11 @@ private fun parseJsonObject(bytes: ByteArray): JsonObject? = try {
     null
 }
 
-private fun extractMessages(obj: JsonObject): List<String> = buildList(2) {
+internal fun extractMessages(obj: JsonObject): List<String> = buildList(2) {
     listOf("message", "msg").forEach { key ->
         (obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
     }
 }
 
-private fun JsonObject.strictInt(key: String): Int? =
+internal fun JsonObject.strictInt(key: String): Int? =
     (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
