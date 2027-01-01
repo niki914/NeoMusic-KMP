@@ -1164,6 +1164,17 @@ private enum PlaybackAudioSessionCoordinator {
             try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
         }
         try Task.checkCancellation()
+        if ProcessInfo.processInfo.isiOSAppOnMac {
+            do {
+                try session.setActive(true)
+            } catch {
+                // Designed-for-iPad runs on SessionCoreLegacy_macOS where AVAudioSession activation can return unimpErr (-4).
+                if (error as NSError).code != -4 {
+                    throw error
+                }
+            }
+            return true
+        }
         if #available(iOS 27.0, *) {
             return try await session.activate()
         } else {

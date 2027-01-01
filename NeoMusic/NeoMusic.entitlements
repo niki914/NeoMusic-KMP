@@ -6,9 +6,5 @@
 	<array>
 		<string>$(AppIdentifierPrefix)com.elsterlee.NeoMusic.kmp</string>
 	</array>
-	<key>com.apple.security.application-groups</key>
-	<array>
-		<string>group.com.elsterlee.NeoMusic.kmp</string>
-	</array>
 </dict>
 </plist>
