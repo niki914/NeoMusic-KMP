@@ -22,16 +22,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextMotion
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.niki914.neomusic.lyrics.core.model.ISyncedLine
 import com.niki914.neomusic.lyrics.core.model.SyncedLyrics
 import com.niki914.neomusic.lyrics.core.model.karaoke.KaraokeAlignment
@@ -73,29 +71,13 @@ fun KaraokeLyricsView(
     fontScale: Float = 1f,
     fontFamily: FontFamily = LyricsFontFamily,
     normalLineTextStyle: TextStyle =
-        LocalTextStyle.current.copy(
-            fontFamily = fontFamily,
-            fontSize = 28.sp * fontScale,
-            lineHeight = 38.sp * fontScale,
-            fontWeight = FontWeight.W800,
-            textMotion = TextMotion.Animated,
-        ),
+        defaultNormalLyricsTextStyle(LocalTextStyle.current, fontFamily, fontScale),
     accompanimentLineTextStyle: TextStyle =
-        LocalTextStyle.current.copy(
-            fontFamily = fontFamily,
-            fontSize = 18.sp * fontScale,
-            lineHeight = TextUnit.Unspecified,
-            fontWeight = FontWeight.W800,
-            textMotion = TextMotion.Animated,
-        ),
+        defaultAccompanimentLyricsTextStyle(LocalTextStyle.current, fontFamily, fontScale),
     textColor: Color = Color.White,
     breathingDotsDefaults: KaraokeBreathingDotsDefaults = KaraokeBreathingDotsDefaults(),
     phoneticTextStyle: TextStyle =
-        normalLineTextStyle.copy(
-            fontSize = 15.sp * fontScale,
-            lineHeight = TextUnit.Unspecified,
-            fontWeight = FontWeight.Normal,
-        ),
+        defaultPhoneticLyricsTextStyle(normalLineTextStyle, fontScale),
     blendMode: BlendMode = BlendMode.Plus,
     useBlurEffect: Boolean = true,
     showTranslation: Boolean = true,
@@ -124,7 +106,9 @@ fun KaraokeLyricsView(
 ) {
     val currentProvider by rememberUpdatedState(currentPosition)
     val timeProvider = remember { { currentProvider() } }
-    val measurer = rememberTextMeasurer(cacheSize = 0)
+    val measurer = rememberTextMeasurer(cacheSize = LyricsTextMeasurerCacheSize)
+    val fontFamilyResolver = LocalFontFamilyResolver.current
+    val localeList = LocalLocaleList.current
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val profiles =
@@ -142,7 +126,7 @@ fun KaraokeLyricsView(
         val scene = rememberLyricsScene(
             LyricsLayoutRequest(
                 lyrics, profiles, measurer, normalLineTextStyle, accompanimentLineTextStyle,
-                phoneticTextStyle, width, density, direction,
+                phoneticTextStyle, width, density, direction, fontFamilyResolver, localeList,
             ),
             textColor,
             timeProvider,

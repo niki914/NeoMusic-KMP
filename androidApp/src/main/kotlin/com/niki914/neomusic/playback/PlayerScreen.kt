@@ -1,7 +1,6 @@
 // githooks:ignore-file file-token-limit
 package com.niki914.neomusic.playback
 import android.content.Intent
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -43,7 +42,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -82,7 +80,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -99,8 +96,6 @@ import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
 import com.niki914.neomusic.R
 import com.niki914.neomusic.data.PlaybackPreferencesStore
-import com.niki914.neomusic.data.PlayerControlStyle
-import com.niki914.neomusic.data.PlayerUiPreferences
 import com.niki914.neomusic.data.ResolvedAudioQuality
 import com.niki914.neomusic.data.model.AudioQuality
 import com.niki914.neomusic.data.model.Song
@@ -108,9 +103,8 @@ import com.niki914.neomusic.lyrics.data.LyricsLoadState
 import com.niki914.neomusic.lyrics.data.LyricsRepository
 import com.niki914.neomusic.lyrics.model.Lyrics
 import com.niki914.neomusic.lyrics.ui.LyricsPanel
+import com.niki914.neomusic.lyrics.ui.internal.preparation.LyricsLayoutCache
 import com.niki914.neomusic.lyrics.ui.composable.lyrics.LyricsAnchor
-import com.niki914.neomusic.lyrics.ui.internal.rendering.LocalLyricsRenderCache
-import com.niki914.neomusic.lyrics.ui.internal.rendering.LyricsRenderCache
 import com.niki914.neomusic.playback.backdrop.NowPlayingArtworkBackdrop
 import com.niki914.neomusic.ui.BarToneDark
 import com.niki914.neomusic.ui.BarToneLight
@@ -202,7 +196,6 @@ fun PlayerLayer(
     lyricsRepository: LyricsRepository,
     sleepTimer: SleepTimer,
     preferencesStore: PlaybackPreferencesStore,
-    uiPreferences: PlayerUiPreferences,
     likeState: PlayerLikeUiState,
     onToggleLike: () -> Unit,
     onOpenArtist: (Long, String) -> Unit = { _, _ -> },
@@ -260,7 +253,6 @@ fun PlayerLayer(
         lyricsRepository = lyricsRepository,
         sleepTimer = sleepTimer,
         preferencesStore = preferencesStore,
-        uiPreferences = uiPreferences,
         likeState = likeState,
         onToggleLike = onToggleLike,
         onOpenArtist = onOpenArtist,
@@ -292,7 +284,6 @@ private fun PlayerOverlay(
     lyricsRepository: LyricsRepository,
     sleepTimer: SleepTimer,
     preferencesStore: PlaybackPreferencesStore,
-    uiPreferences: PlayerUiPreferences,
     likeState: PlayerLikeUiState,
     onToggleLike: () -> Unit,
     onOpenArtist: (Long, String) -> Unit,
@@ -305,8 +296,6 @@ private fun PlayerOverlay(
     val seekState = remember(connection, song?.id) { PlayerSeekState() }
     LaunchedEffect(song) { if (song == null) controller.close() }
     if (song == null) return
-    val lyricsBlurEnabled by uiPreferences.lyricsBlurEnabled.collectAsState()
-    val playerControlStyle by uiPreferences.playerControlStyle.collectAsStateWithLifecycle()
     val cover = song.cover.orEmpty()
     val palettePresentation = expansion.palettePresentation
     val seed = palettePresentation.seed
@@ -425,9 +414,13 @@ private fun PlayerOverlay(
                 explicit = song.explicit,
             )
     }
-    val lyricsState by remember(lyricsSong) {
-        lyricsRepository.observe(lyricsSong)
-    }.collectAsState(initial = LyricsLoadState.Idle)
+    // WHY: Flow.collectAsState uses produceState without keying its internal MutableState, so without key(lyricsSong.id) the previous song's Ready(lyricsA) leaks into frame 1 of song B and deadlocks lyricsCompositionAllowed when lyrics swaps A -> B while hasLyrics stays true
+    val lyricsFlow = remember(lyricsSong) { lyricsRepository.observe(lyricsSong) }
+    val lyricsState by key(lyricsSong.id) {
+        lyricsFlow.collectAsState(
+            initial = (lyricsFlow as? StateFlow<LyricsLoadState>)?.value ?: LyricsLoadState.Idle,
+        )
+    }
     val lyricsResult: Result<Lyrics>? = when (val loadState = lyricsState) {
         is LyricsLoadState.Ready -> Result.success(loadState.lyrics)
         is LyricsLoadState.Error -> Result.failure(Exception(loadState.message))
@@ -457,10 +450,12 @@ private fun PlayerOverlay(
             singPosition.value = overlay.localPositionOf(anchor, Offset.Zero)
         }
     }
-    val lyricsRenderCache = remember { LyricsRenderCache() }
-    var lyricsWarmed by remember(song.id) { mutableStateOf(false) }
-    val lyricsEnterTogether = remember(song.id, lyricsVisible) {
-        lyricsVisible && lyricsWarmed && hasLyrics
+    var lyricsWarmed by remember(song.id) {
+        mutableStateOf(LyricsLayoutCache.hasWarmEntry(song.id.toString()))
+    }
+    val lyricsEnterTogether = remember(song.id, lyricsVisible, hasLyrics) {
+        val warmedNow = lyricsWarmed || LyricsLayoutCache.hasWarmEntry(song.id.toString())
+        lyricsVisible && warmedNow && hasLyrics
     }
     val lyricsFromCover = remember(song.id, lyricsVisible) { lyricsVisible && !collapsed }
     val lyricsFromColdQueue = remember(song.id, lyricsVisible) {
@@ -513,7 +508,7 @@ private fun PlayerOverlay(
         else snapshotFlow { collapseMeta.value }.first { it < 1f }
         metaCell = collapsed
     }
-    LaunchedEffect(song.id, visiblePanel, hasLyrics) {
+    LaunchedEffect(song.id, visiblePanel, hasLyrics, lyrics) {
         suspend fun exitLyrics() {
             if (!lyricsPresent) return
             animatePlayerPanel(lyricsAlpha, lyricsScale, visible = false)
@@ -618,6 +613,8 @@ private fun PlayerOverlay(
         )
         NowPlayingArtworkBackdrop(
             bitmap = artwork?.bitmap,
+            displayedPaletteState = expansion.backdropPaletteState,
+            elapsedState = expansion.backdropElapsedState,
             lyricsMix = if (lyricsPanelState.showLyrics) 1f else 0f,
             onFrameReady = onBackgroundReady,
             modifier = Modifier.fillMaxSize(),
@@ -625,7 +622,6 @@ private fun PlayerOverlay(
         val onTogglePlay = remember(connection) { { connection.togglePlayPause() } }
         val onPrevious = remember(connection) { { connection.skipToPrevious() } }
         val onNext = remember(connection) { { connection.skipToNext() } }
-        val onNextHoldChange = rememberFastForwardPress(connection)
         val onSeek = remember(connection) { { ms: Long -> connection.seekTo(ms) } }
         val onLyrics = remember { {} }
         val onQueue = remember { {} }
@@ -654,16 +650,14 @@ private fun PlayerOverlay(
                     content = {
                         Box(Modifier.fillMaxSize()) {
                             if (lyricsVisible || lyricsPresent) {
-                                if (hasLyrics && lyrics != null && lyricsCompositionAllowed) CompositionLocalProvider(
-                                    LocalLyricsRenderCache provides lyricsRenderCache
-                                ) {
+                                // WHY: render cache comes from PlayerHostShell (shell lifetime) so reopening player reuses rasters instead of redoing full-song rasterization
+                                if (hasLyrics && lyrics != null && lyricsCompositionAllowed) {
                                     LyricsPanel(
                                         songId = song.id,
                                         lyrics = lyrics,
                                         connection = connection,
                                         seekPreviewPosition = seekState.previewPosition,
                                         isSeeking = seekState.isDragging,
-                                        uiPreferences = uiPreferences,
                                         modifier = Modifier
                                             .padding(12.dp)
                                             .fillMaxSize(),
@@ -671,7 +665,6 @@ private fun PlayerOverlay(
                                         panelScale = lyricsScaleProducer,
                                         onContentReady = onLyricsReady,
                                         inputEnabled = lyricsVisible && controller.acceptsInput,
-                                        blurEnabled = lyricsBlurEnabled,
                                         anchor = lyricsAnchor,
                                     )
                                 }
@@ -803,27 +796,16 @@ private fun PlayerOverlay(
                         .height(80.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    when (playerControlStyle) {
-                        PlayerControlStyle.Default -> PlayerControls(
-                            isPlaying = isPlaying,
-                            onTogglePlay = onTogglePlay,
-                            onPrevious = onPrevious,
-                            onNext = onNext,
-                            onNextHoldChange = onNextHoldChange,
-                            buttonColor = buttonColor,
-                            buttonIconColor = buttonIconColor,
-                            playButtonColor = playButtonColor,
-                            playButtonIconColor = playButtonIconColor,
-                        )
-                        PlayerControlStyle.Immersive -> ImmersivePlayerControls(
-                            isPlaying = isPlaying,
-                            onTogglePlay = onTogglePlay,
-                            onPrevious = onPrevious,
-                            onNext = onNext,
-                            onNextHoldChange = onNextHoldChange,
-                            contentColor = playButtonColor,
-                        )
-                    }
+                    PlayerControls(
+                        isPlaying = isPlaying,
+                        onTogglePlay = onTogglePlay,
+                        onPrevious = onPrevious,
+                        onNext = onNext,
+                        buttonColor = buttonColor,
+                        buttonIconColor = buttonIconColor,
+                        playButtonColor = playButtonColor,
+                        playButtonIconColor = playButtonIconColor,
+                    )
                 }
                 VGap(36.dp)
                 Row(
@@ -1476,7 +1458,6 @@ internal fun PlayerControls(
     onTogglePlay: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
-    onNextHoldChange: ((Boolean) -> Unit)? = null,
     buttonColor: ColorProducer,
     buttonIconColor: ColorProducer,
     playButtonColor: ColorProducer,
@@ -1569,7 +1550,6 @@ internal fun PlayerControls(
                         nextMotion.play(scope)
                         onNext()
                     },
-                    onLongPressChange = onNextHoldChange,
                 ),
             contentAlignment = Alignment.Center,
         ) {

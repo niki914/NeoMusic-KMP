@@ -2,7 +2,6 @@
 package com.niki914.neomusic.search
 
 import android.content.Intent
-import android.widget.Toast
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -91,7 +90,6 @@ internal fun SearchRoute(
     onToggleLike: (Song) -> Unit = {},
     onAddToPlaylist: (Song) -> Unit = {},
     onOpenCredits: (Song) -> Unit = {},
-    listBlurEnabled: Boolean = true,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val currentSongId by remember(connection) {
@@ -199,7 +197,6 @@ internal fun SearchRoute(
         presentation,
         visible,
         onSubmit = submit,
-        blurEnabled = listBlurEnabled,
         listState = listState,
         homeState = homeState,
         homeContent = { opacity ->

@@ -34,8 +34,9 @@ internal fun rememberLyricsScene(
     val layoutState = remember(request, preparedLyrics) { mutableStateOf<LyricsSession?>(null) }
     LaunchedEffect(layoutState) {
         while (isActive) {
+            val prepared = preparedLyrics ?: request.prepareAsync()
             val session = withContext(Dispatchers.Default) {
-                LyricsSession(request.lyrics, preparedLyrics ?: request.prepare())
+                LyricsSession(request.lyrics, prepared)
             }
             layoutState.value = session
 
@@ -61,14 +62,15 @@ internal fun rememberLyricsScene(
     val renderCache = LocalLyricsRenderCache.current
 
     LaunchedEffect(sceneState, color, request.density, request.direction, renderCache) {
-
-        val key = LyricsRenderCache.Key(prepared, color, request.density, request.direction)
-        val resources =
-            renderCache?.get(key)
-                ?: withContext(Dispatchers.Default) {
-                    LyricsRenderResources(prepared, color, request.density, request.direction)
-                }.also { renderCache?.put(key, it) }
         timeline.update(position(), waitForBackgroundVocals = waiting)
+        val anchorIndex = timeline.focus.value.followIndex
+        val key = LyricsRenderCache.Key(prepared, color, request.density, request.direction)
+        val resources = withContext(Dispatchers.Default) {
+            renderCache?.getOrCreate(key) {
+                LyricsRenderResources(prepared, color, request.density, request.direction)
+            } ?: LyricsRenderResources(prepared, color, request.density, request.direction)
+        }
+        resources.prewarmWindowAsync(prepared.lines, anchorIndex)
         sceneState.value = LyricsScene(prepared, timeline, resources, items)
     }
     return sceneState.value

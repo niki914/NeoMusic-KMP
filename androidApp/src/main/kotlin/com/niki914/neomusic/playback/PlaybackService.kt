@@ -93,14 +93,9 @@ class PlaybackService : MediaSessionService() {
                  true,
             )
             .setHandleAudioBecomingNoisy(true)
-            .setMaxSeekToPreviousPositionMs(preferencesStore.previousTrackBehavior.value.maxSeekToPreviousPositionMs)
+            .setMaxSeekToPreviousPositionMs(C.DEFAULT_MAX_SEEK_TO_PREVIOUS_POSITION_MS)
             .build()
 
-        serviceScope.launch {
-            preferencesStore.previousTrackBehavior.collect {
-                player.setMaxSeekToPreviousPositionMs(it.maxSeekToPreviousPositionMs)
-            }
-        }
         serviceScope.launch {
             sleepTimer.deadline.collectLatest { deadline ->
                 if (deadline == null) return@collectLatest

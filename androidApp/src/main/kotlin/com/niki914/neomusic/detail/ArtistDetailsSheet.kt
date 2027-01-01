@@ -69,10 +69,9 @@ internal fun ArtistDetailsSheet(
     request: ArtistDetailsRequest,
     onDismissed: () -> Unit,
     palette: CoverPalette? = null,
-    listBlurEnabled: Boolean = true,
 ) {
     MaterialTheme(darkTheme = true, specs = MaterialTheme.specs, type = MaterialTheme.type) {
-        ArtistDetailsContent(request, onDismissed, palette, listBlurEnabled)
+        ArtistDetailsContent(request, onDismissed, palette)
     }
 }
 
@@ -82,9 +81,8 @@ private fun ArtistDetailsContent(
     request: ArtistDetailsRequest,
     onDismissed: () -> Unit,
     palette: CoverPalette?,
-    listBlurEnabled: Boolean,
 ) {
-    val useListBlur = listBlurEnabled && isListTopBlurSupported()
+    val useListBlur = isListTopBlurSupported()
     var coverFailed by remember(request.id, request.cover) { mutableStateOf(false) }
     val cover = request.cover.takeUnless { coverFailed }.orEmpty()
     var seed by remember(cover) { mutableStateOf(palette?.cached(cover)) }
@@ -151,7 +149,7 @@ private fun ArtistDetailsContent(
                         height = controlsBottom,
                         radius = 16.dp,
                         inputScale = BlurInputScale.Fixed(1 / 3f),
-                        enabled = listBlurEnabled && !useListBlur,
+                        enabled = !useListBlur,
                         alpha = { shadeAlpha.value },
                     )
                     .testTag("artist-details-sheet"),

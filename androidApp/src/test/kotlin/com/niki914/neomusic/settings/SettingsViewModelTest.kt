@@ -1,8 +1,6 @@
 package com.niki914.neomusic.settings
 
-import com.niki914.neomusic.data.AccentColor
 import com.niki914.neomusic.data.model.AudioQuality
-import com.niki914.neomusic.data.model.PreviousTrackBehavior
 import com.niki914.neomusic.data.model.Session
 import com.niki914.neomusic.domain.model.AccountValidationState
 import com.niki914.neomusic.domain.model.AudioQuality as DomainAudioQuality
@@ -17,7 +15,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,31 +25,17 @@ class SettingsViewModelTest {
         val accountState = MutableStateFlow(AccountState())
         val musicState = MutableStateFlow(MusicState())
         val volumeBalance = MutableStateFlow(false)
-        val previousTrackBehavior = MutableStateFlow(PreviousTrackBehavior.RestartCurrent)
         val dispatchedAccount = mutableListOf<AccountIntent>()
         val dispatchedMusic = mutableListOf<MusicIntent>()
         val volumeBalanceCalls = mutableListOf<Boolean>()
-        val previousTrackCalls = mutableListOf<PreviousTrackBehavior>()
-        val accentColorCalls = mutableListOf<AccentColor>()
-        val dynamicColorCalls = mutableListOf<Boolean>()
-        val listGradientBlurCalls = mutableListOf<Boolean>()
-        val preservePitchCalls = mutableListOf<Boolean>()
-        val longPressSpeedCalls = mutableListOf<Boolean>()
 
         fun viewModel(scope: CoroutineScope) = SettingsViewModel(
             accountStateFlow = accountState,
             musicStateFlow = musicState,
             volumeBalanceFlow = volumeBalance,
-            previousTrackBehaviorFlow = previousTrackBehavior,
             dispatchAccount = { dispatchedAccount += it },
             dispatchMusic = { dispatchedMusic += it },
             setVolumeBalanceRequest = { volumeBalanceCalls += it },
-            setPreviousTrackBehaviorRequest = { previousTrackCalls += it },
-            setAccentColorRequest = { accentColorCalls += it },
-            setDynamicColorEnabledRequest = { dynamicColorCalls += it },
-            setListGradientBlurEnabledRequest = { listGradientBlurCalls += it },
-            setPreservePitchEnabledRequest = { preservePitchCalls += it },
-            setLongPressSpeedEnabledRequest = { longPressSpeedCalls += it },
             scope = scope,
         )
     }
@@ -135,38 +118,16 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun playbackPreferenceProjectionAndForwarding() = runTest {
+    fun volumeBalanceProjectionAndForwarding() = runTest {
         val harness = Harness().apply {
             volumeBalance.value = true
-            previousTrackBehavior.value = PreviousTrackBehavior.PreviousTrack
         }
         val viewModel = harness.viewModel(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
 
         assertTrue(viewModel.uiState.value.volumeBalance)
-        assertEquals(PreviousTrackBehavior.PreviousTrack, viewModel.uiState.value.previousTrackBehavior)
 
         viewModel.setVolumeBalance(false)
-        viewModel.setPreviousTrackBehavior(PreviousTrackBehavior.RestartCurrent)
         assertEquals(listOf(false), harness.volumeBalanceCalls)
-        assertEquals(listOf(PreviousTrackBehavior.RestartCurrent), harness.previousTrackCalls)
     }
 
-    @Test
-    fun uiPreferencePersistenceForwarding() = runTest {
-        val harness = Harness()
-        val viewModel = harness.viewModel(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-
-        viewModel.setAccentColor(AccentColor.Pink)
-        viewModel.setDynamicColorEnabled(true)
-        viewModel.setListGradientBlurEnabled(false)
-        viewModel.setPreservePitchEnabled(false)
-        viewModel.setLongPressSpeedEnabled(false)
-
-        assertEquals(listOf(AccentColor.Pink), harness.accentColorCalls)
-        assertEquals(listOf(true), harness.dynamicColorCalls)
-        assertEquals(listOf(false), harness.listGradientBlurCalls)
-        assertEquals(listOf(false), harness.preservePitchCalls)
-        assertEquals(listOf(false), harness.longPressSpeedCalls)
-        assertFalse(harness.accentColorCalls.isEmpty())
-    }
 }

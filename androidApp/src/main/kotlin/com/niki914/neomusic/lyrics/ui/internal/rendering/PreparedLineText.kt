@@ -58,7 +58,10 @@ internal fun PreparedLineText(
 ) {
     val density = LocalDensity.current
     val activeColor = resources.color
-    val raster = resources.raster(prepared)
+    val raster = resources.peekRaster(prepared) ?: run {
+        resources.rasterRevision
+        resources.peekRaster(prepared)
+    }
     val paints = resources.paints
     val alignment = if (prepared.rightAligned) Alignment.End else Alignment.Start
     val phoneticProgress =
@@ -167,10 +170,10 @@ internal fun PreparedLineText(
                                 }
                                 .height(with(density) { row.height.toDp() })
                                 .drawWithCache {
-                                    val layers = raster.rows[index]
+                                    val layers = raster?.rows?.getOrNull(index)
                                     val glows =
                                         layers
-                                            .takeIf { it.hasGlow || it.hasPhonetics }
+                                            ?.takeIf { it.hasGlow || it.hasPhonetics }
                                             ?.let {
                                                 traceLyrics("Lyrics.layerCache") {
                                                     RowGlowLayers(

@@ -2,26 +2,31 @@ package com.niki914.neomusic.playback.backdrop
 
 import android.graphics.Bitmap
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import com.nevoit.material.theme.tokens.Springs
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -29,18 +34,24 @@ import kotlinx.coroutines.withContext
 
 private const val UpsampledWidth = 56
 private const val UpsampledHeight = 88
+// WHY: match iOS NowPlayingRotationTransition.backdropRotationBleed (128pt) so the 7x11 mesh spans a (maxSide + 256dp) square and portrait crops the same soft ~35% horizontal slice instead of compressing full wave frequency into phone width
+private val BackdropRotationBleed = 128.dp
+private const val LyricsMixTransitionMs = 550
+private const val LyricsMixDelayMs = 240
 
 // WHY: Compose port of FrontAM NowPlayingArtworkBackdrop — 7x11 OKLab mesh bicubically upsampled on a ~30fps timeline like SwiftUI TimelineView(1/30), 600ms track crossfade
 @Composable
 fun NowPlayingArtworkBackdrop(
     bitmap: Bitmap?,
+    displayedPaletteState: MutableState<NowPlayingBackdropPalette>,
+    elapsedState: MutableState<Float>,
     modifier: Modifier = Modifier,
     lyricsMix: Float = 0f,
     animates: Boolean = true,
     onFrameReady: (Boolean) -> Unit = {},
 ) {
-    // WHY: displayedPalette only swaps after extraction finishes, so a track change crossfades old -> new instead of dipping through the grey fallback
-    var displayedPalette by remember { mutableStateOf(NowPlayingBackdropPalette.fallback) }
+    // WHY: displayedPalette only swaps after extraction finishes, so a track change crossfades old -> new instead of dipping through the grey fallback; state is hoisted by caller so it survives overlay disposal (player close/reopen)
+    var displayedPalette by displayedPaletteState
     val currentOnFrameReady by rememberUpdatedState(onFrameReady)
     LaunchedEffect(bitmap) {
         if (bitmap == null) {
@@ -51,30 +62,37 @@ fun NowPlayingArtworkBackdrop(
         }
     }
 
-    val animatedLyricsMix by animateFloatAsState(
+    // WHY: mirror iOS freezing lyricsMix during pageChange and then easing over 550ms smoothstep, so tapping Lyrics does not abruptly pop contrast while the cover is flying to the corner
+    val animatedLyricsMixState = animateFloatAsState(
         targetValue = lyricsMix.coerceIn(0f, 1f),
-        animationSpec = Springs.smooth<Float>(durationMillis = 400, visibilityThreshold = 0.0001f),
+        animationSpec = tween(
+            durationMillis = LyricsMixTransitionMs,
+            delayMillis = LyricsMixDelayMs,
+            easing = EaseInOut,
+        ),
         label = "BackdropLyricsMix",
     )
 
-    // WHY: accumulate every vsync so the clock stays accurate, but publish at ~30fps like iOS; only runs while animates
-    var elapsed by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(animates) {
+    // WHY: mirror iOS PausableAnimationClock + scenePhase == .active — keep flowing across play/pause, freeze phase when backgrounded so resume never jumps, and publish at ~30fps
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(animates, lifecycleOwner) {
         if (!animates) return@LaunchedEffect
-        var accumulated = elapsed
-        var lastFrameNanos = -1L
-        var lastEmitNanos = -1L
-        while (true) {
-            withFrameNanos { frameNanos ->
-                if (lastFrameNanos < 0L) {
-                    lastFrameNanos = frameNanos
-                    lastEmitNanos = frameNanos
-                } else {
-                    accumulated += (frameNanos - lastFrameNanos) / 1_000_000_000f
-                    lastFrameNanos = frameNanos
-                    if (frameNanos - lastEmitNanos >= 33_000_000L) {
-                        elapsed = accumulated
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var accumulated = elapsedState.value
+            var lastFrameNanos = -1L
+            var lastEmitNanos = -1L
+            while (true) {
+                withFrameNanos { frameNanos ->
+                    if (lastFrameNanos < 0L) {
+                        lastFrameNanos = frameNanos
                         lastEmitNanos = frameNanos
+                    } else {
+                        accumulated += (frameNanos - lastFrameNanos).coerceAtLeast(0L) / 1_000_000_000f
+                        lastFrameNanos = frameNanos
+                        if (frameNanos - lastEmitNanos >= 33_000_000L) {
+                            elapsedState.value = accumulated
+                            lastEmitNanos = frameNanos
+                        }
                     }
                 }
             }
@@ -87,7 +105,11 @@ fun NowPlayingArtworkBackdrop(
         modifier = modifier,
         label = "BackdropPalette",
     ) { current ->
-        BackdropGrid(palette = current, lyricsMix = animatedLyricsMix, elapsed = elapsed)
+        BackdropGrid(
+            palette = current,
+            lyricsMixState = animatedLyricsMixState,
+            elapsedState = elapsedState,
+        )
     }
 }
 
@@ -106,25 +128,45 @@ private fun extractPalette(bitmap: Bitmap): NowPlayingBackdropPalette {
     }
 }
 
+private class BackdropRenderCache {
+    var palette: NowPlayingBackdropPalette? = null
+    var lyricsMix: Float = Float.NaN
+    var elapsed: Float = Float.NaN
+}
+
 @Composable
-private fun BackdropGrid(palette: NowPlayingBackdropPalette, lyricsMix: Float, elapsed: Float) {
+private fun BackdropGrid(
+    palette: NowPlayingBackdropPalette,
+    lyricsMixState: State<Float>,
+    elapsedState: State<Float>,
+) {
     // WHY: one reusable bitmap + pixel array for every frame — no per-frame bitmap allocation while animating
     val bitmap = remember { Bitmap.createBitmap(UpsampledWidth, UpsampledHeight, Bitmap.Config.ARGB_8888) }
     val pixels = remember { IntArray(UpsampledWidth * UpsampledHeight) }
     val image = remember(bitmap) { bitmap.asImageBitmap() }
-    remember(palette, lyricsMix, elapsed) {
-        upsampleBicubic(palette.frame(elapsed = elapsed, lyricsMix = lyricsMix), pixels)
-        bitmap.setPixels(pixels, 0, UpsampledWidth, 0, 0, UpsampledWidth, UpsampledHeight)
-    }
-    // WHY: drawBehind re-runs when the inputs above change; an Image would skip the same bitmap instance and keep stale pixels
+    val rendered = remember { BackdropRenderCache() }
+    // WHY: read elapsed/lyricsMix inside drawBehind so Compose invalidates the draw phase on every tick instead of skipping an unchanged image-only lambda under Strong Skipping
     Box(
         Modifier
             .fillMaxSize()
+            .clipToBounds()
             .drawBehind {
+                val lyricsMix = lyricsMixState.value
+                val elapsed = elapsedState.value
+                if (rendered.palette != palette || rendered.lyricsMix != lyricsMix || rendered.elapsed != elapsed) {
+                    upsampleBicubic(palette.frame(elapsed = elapsed, lyricsMix = lyricsMix), pixels)
+                    bitmap.setPixels(pixels, 0, UpsampledWidth, 0, 0, UpsampledWidth, UpsampledHeight)
+                    rendered.palette = palette
+                    rendered.lyricsMix = lyricsMix
+                    rendered.elapsed = elapsed
+                }
+                val bleedPx = BackdropRotationBleed.toPx()
+                val sidePx = (maxOf(size.width, size.height) + bleedPx * 2f).roundToInt().coerceAtLeast(1)
+                val offsetPx = (-bleedPx).roundToInt()
                 drawImage(
                     image = image,
-                    dstOffset = IntOffset.Zero,
-                    dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                    dstOffset = IntOffset(offsetPx, offsetPx),
+                    dstSize = IntSize(sidePx, sidePx),
                     filterQuality = FilterQuality.High,
                 )
             },

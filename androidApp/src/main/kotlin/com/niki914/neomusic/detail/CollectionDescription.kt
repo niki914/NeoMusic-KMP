@@ -129,10 +129,9 @@ internal fun CollectionDescriptionSheet(
     text: String,
     html: String?,
     onDismissed: () -> Unit,
-    listBlurEnabled: Boolean = true,
 ) {
     val richText = remember(text, html) { AnnotatedString(text) }
-    val useListBlur = listBlurEnabled && isListTopBlurSupported()
+    val useListBlur = isListTopBlurSupported()
     val buttonBottom = 12.dp + 48.dp
     val contentTop = buttonBottom + 12.dp
     val bottomPadding = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues()
@@ -150,7 +149,7 @@ internal fun CollectionDescriptionSheet(
                 .progressiveTopBlur(
                     height = contentTop,
                     inputScale = BlurInputScale.Fixed(1 / 3f),
-                    enabled = listBlurEnabled && !useListBlur,
+                    enabled = !useListBlur,
                     radius = 16.dp,
                 )
                 .testTag("collection-description-sheet"),

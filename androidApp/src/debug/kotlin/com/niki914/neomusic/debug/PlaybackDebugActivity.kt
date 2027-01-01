@@ -87,7 +87,6 @@ class PlaybackDebugActivity : ComponentActivity() {
                         lyricsRepository = container.lyricsRepository,
                         sleepTimer = container.sleepTimer,
                         preferencesStore = container.preferencesStore,
-                        uiPreferences = container.playerUiPreferences,
                         likeState = likeState,
                         onToggleLike = container.playerLikeViewModel::toggle,
                     ) { innerPadding ->

@@ -1,7 +1,6 @@
 package com.niki914.neomusic.data
 
 import com.niki914.neomusic.data.model.AudioQuality
-import com.niki914.neomusic.data.model.PreviousTrackBehavior
 import com.niki914.neomusic.feature.music.MusicState
 import com.niki914.neomusic.mapper.toUiAudioQuality
 import kotlinx.coroutines.CoroutineScope
@@ -23,9 +22,6 @@ class PlaybackPreferencesStore(
     private val _volumeBalance = MutableStateFlow(false)
     val volumeBalance: StateFlow<Boolean> = _volumeBalance.asStateFlow()
 
-    private val _previousTrackBehavior = MutableStateFlow(PreviousTrackBehavior.RestartCurrent)
-    val previousTrackBehavior: StateFlow<PreviousTrackBehavior> = _previousTrackBehavior.asStateFlow()
-
     val resolvedAudioQuality = ResolvedAudioQualityState()
     val resolved: StateFlow<Map<String, ResolvedAudioQuality>> = resolvedAudioQuality.resolved
 
@@ -34,11 +30,6 @@ class PlaybackPreferencesStore(
     fun setVolumeBalance(enabled: Boolean) {
         if (_volumeBalance.value == enabled) return
         _volumeBalance.value = enabled
-    }
-
-    fun setPreviousTrackBehavior(behavior: PreviousTrackBehavior) {
-        if (_previousTrackBehavior.value == behavior) return
-        _previousTrackBehavior.value = behavior
     }
 
     fun reportResolved(key: String, songId: Long, level: String, requestedQuality: AudioQuality? = null) =

@@ -28,6 +28,9 @@ import com.niki914.neomusic.lyrics.ui.preparation.RenderWindow
 import com.niki914.neomusic.lyrics.ui.profile.LyricsProfile
 import com.niki914.neomusic.lyrics.ui.profile.ProfileTextUnit
 import com.niki914.neomusic.lyrics.ui.profile.ProfileTiming
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlin.math.ceil
 
 private class SweepSegment(
@@ -59,6 +62,109 @@ private class SweepSegment(
         left = minOf(left, x + timing.left)
         right = maxOf(right, x + timing.right)
     }
+}
+
+internal suspend fun prepareLyricsParallelInternal(
+    lyrics: SyncedLyrics,
+    profiles: List<LyricsProfile>,
+    measurer: TextMeasurer,
+    normalStyle: TextStyle,
+    accompanimentStyle: TextStyle,
+    phoneticStyle: TextStyle,
+    width: Float,
+    density: Float,
+    showPhonetic: Boolean,
+    fontScale: Float = 1f,
+    workerMeasurerFactory: () -> TextMeasurer = { measurer },
+): PreparedLyrics {
+    val lineCount = lyrics.lines.size
+    val emphasisOverride = LyricsTextEffects.emphasisLanguageOverride(lyrics.language)
+    val sides =
+        lyrics.lines.map { line ->
+            val rtl =
+                when (line) {
+                    is KaraokeLine -> line.syllables.joinToString("") { it.content }.isRtl()
+                    is SyncedLine -> line.content.isRtl()
+                    else -> false
+                }
+            if (line is KaraokeLine && line.alignment == KaraokeAlignment.End) !rtl else rtl
+        }
+    val layoutWidth = if (sides.any { it } && sides.any { !it }) width * 0.8f else width
+    val maxWorkers = minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
+    val workers = if (lineCount < 8) 1 else minOf(maxWorkers, lineCount)
+    val results = arrayOfNulls<PreparedLine>(lineCount)
+
+    fun prepareSlice(from: Int, toExclusive: Int, sliceMeasurer: TextMeasurer) {
+        val cache = mutableMapOf<KaraokeLine, PreparedLine>()
+        val sweepWidths = mutableMapOf<TextStyle, Float>()
+        for (index in from until toExclusive) {
+            val line = lyrics.lines[index]
+            results[index] = when (line) {
+                is KaraokeLine ->
+                    prepareLine(
+                        line,
+                        profiles,
+                        sliceMeasurer,
+                        normalStyle,
+                        accompanimentStyle,
+                        phoneticStyle,
+                        width,
+                        density,
+                        showPhonetic,
+                        true,
+                        cache,
+                        sweepWidths,
+                        layoutWidth,
+                        fontScale,
+                        emphasisOverride,
+                    )
+
+                is SyncedLine ->
+                    prepareLine(
+                        KaraokeLine.MainKaraokeLine(
+                            listOf(KaraokeSyllable(line.content, line.start, line.end)),
+                            line.translation,
+                            KaraokeAlignment.Start,
+                            line.start,
+                            line.end,
+                        ),
+                        profiles,
+                        sliceMeasurer,
+                        normalStyle,
+                        accompanimentStyle,
+                        phoneticStyle,
+                        width,
+                        density,
+                        showPhonetic,
+                        false,
+                        mutableMapOf(),
+                        sweepWidths,
+                        layoutWidth,
+                        fontScale,
+                    )
+
+                else -> null
+            }
+        }
+    }
+
+    if (workers <= 1) {
+        prepareSlice(0, lineCount, measurer)
+    } else {
+        coroutineScope {
+            val chunkSize = (lineCount + workers - 1) / workers
+            val jobs = (0 until workers).map { worker ->
+                val from = worker * chunkSize
+                val to = minOf(lineCount, from + chunkSize)
+                async(Dispatchers.Default) {
+                    if (from < to) prepareSlice(from, to, workerMeasurerFactory())
+                }
+            }
+            jobs.forEach { it.await() }
+        }
+    }
+
+    return PreparedLyrics(results.toList())
 }
 
 internal fun prepareLyricsInternal(
