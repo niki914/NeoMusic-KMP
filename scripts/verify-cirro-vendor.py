@@ -39,7 +39,7 @@ P4_MATERIAL_FILES = {
     "app/src/main/java/com/nevoit/material/core/component/ModalBottomDialogHost.kt",
 }
 
-DEFERRED_MATERIAL_FILES = {
+P5_MATERIAL_FILES = {
     "app/src/main/java/com/nevoit/material/core/component/NavigationBar.kt",
     "app/src/main/java/com/nevoit/material/core/component/SegmentedControl.kt",
     "app/src/main/java/com/nevoit/material/core/component/MaterialShapeButton.kt",
@@ -82,6 +82,9 @@ VENDORED_DIRS = {
     ],
     "p4": [
         ROOT / "androidApp" / "src" / "main" / "java" / "sh" / "calvin" / "reorderable",
+        ROOT / "androidApp" / "src" / "main" / "java" / "com" / "nevoit" / "material",
+    ],
+    "p5": [
         ROOT / "androidApp" / "src" / "main" / "java" / "com" / "nevoit" / "material",
     ],
 }
@@ -185,7 +188,7 @@ def discover_entries(cirro_repo: Path, group: str) -> list[dict[str, str]]:
             for p in git_text(
                 cirro_repo, ["ls-tree", "-r", "--name-only", PINNED_COMMIT, "app/src/main/java/com/nevoit/material"]
             ).splitlines()
-            if p.endswith(".kt") and p not in DEFERRED_MATERIAL_FILES and p not in P4_MATERIAL_FILES
+            if p.endswith(".kt") and p not in P5_MATERIAL_FILES and p not in P4_MATERIAL_FILES
         )
         for src in material_src:
             rel = src.removeprefix("app/src/main/java/")
@@ -239,11 +242,22 @@ def discover_entries(cirro_repo: Path, group: str) -> list[dict[str, str]]:
                 entry["adapted"] = "decouple-checkmark-vector"
             entries.append(entry)
 
+    if group in ("p5", "all"):
+        for src in sorted(P5_MATERIAL_FILES):
+            rel = src.removeprefix("app/src/main/java/")
+            entries.append(
+                {
+                    "group": "p5",
+                    "upstream_path": src,
+                    "local_path": f"androidApp/src/main/java/{rel}",
+                }
+            )
+
     return entries
 
 
 def sync(cirro_repo: Path, group: str) -> int:
-    if group in ("p2b", "p4"):
+    if group in ("p2b", "p4", "p5"):
         print(f"ERROR: --sync --group {group} is not allowed standalone; use --sync --group all to preserve all groups.", file=sys.stderr)
         return 1
     if not cirro_repo.exists():
@@ -272,7 +286,7 @@ def sync(cirro_repo: Path, group: str) -> int:
     manifest = {
         "upstream_repo": "niki914/Cirro",
         "pinned_commit": PINNED_COMMIT,
-        "groups": ["p2a"] if group == "p2a" else ["p2a", "p2b", "p4"],
+        "groups": ["p2a"] if group == "p2a" else ["p2a", "p2b", "p4", "p5"],
         "file_count": len(manifest_files),
         "files": manifest_files,
     }
@@ -312,7 +326,7 @@ def verify(cirro_repo: Path, group: str) -> int:
 
     check_upstream = cirro_repo.exists() and (cirro_repo / ".git").exists()
     selected_groups = (
-        {"p2a", "p2b", "p4"} if group == "all" else {group}
+        {"p2a", "p2b", "p4", "p5"} if group == "all" else {group}
     )
 
     files = [f for f in all_manifest_files if f.get("group") in selected_groups]
@@ -385,7 +399,7 @@ def verify(cirro_repo: Path, group: str) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sync", action="store_true", help="Copy files from Cirro and regenerate manifest")
-    parser.add_argument("--group", choices=("p2a", "p2b", "p4", "all"), default="all", help="Target vendoring group")
+    parser.add_argument("--group", choices=("p2a", "p2b", "p4", "p5", "all"), default="all", help="Target vendoring group")
     parser.add_argument("--cirro-repo", type=Path, default=DEFAULT_CIRRO_REPO, help="Path to local Cirro git repo")
     args = parser.parse_args()
 

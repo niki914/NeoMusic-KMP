@@ -391,8 +391,9 @@ P0 — workers report needed additions instead of editing them.
 | P4 Player UI + lyrics | Superseded by P4 II (UI rewritten instead of copied from Cirro; backend/FFT/lyrics/vendoring kept) | `.tmp/cirro-android/P4-SPEC.md` |
 | P4 II Player UI Fidelity Recovery | Superseded by P4 III (core shell rebuilt from Cirro, pixel-level gaps audited & closed in P4 III) | `.tmp/cirro-android/P4-II-SPEC.md` |
 | P4 III P4 Scope Audit & Pixel-Level Alignment | Done (verified via build/tests/static review/real-device `4eb221b8`) | `.tmp/cirro-android/P4-III-SPEC.md` |
-| P5 Home + Search | **Next** | `.tmp/cirro-android/P5-SPEC.md` (pending) |
-| P6 Detail + Library + Settings | Pending | `.tmp/cirro-android/P6-SPEC.md` (pending) |
+| P5 Home + Search | Done (verified via build/tests/static review/real-device `4eb221b8`) | `.tmp/cirro-android/P5-SPEC.md` |
+| P5 II P5 Pixel-Level & Interaction Audit and Alignment | Done (verified via build/tests/static review/real-device `4eb221b8`) | `.tmp/cirro-android/P5-II-SPEC.md` |
+| P6 Detail + Library + Settings | **Next** | `.tmp/cirro-android/P6-SPEC.md` (pending) |
 | P7 Parity completion & cleanup | Pending | `.tmp/cirro-android/P7-SPEC.md` (pending) |
 
 ---

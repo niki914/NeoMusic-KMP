@@ -7,7 +7,9 @@ import com.niki914.neomusic.data.PlayQueueStore
 import com.niki914.neomusic.data.PlaybackPreferencesStore
 import com.niki914.neomusic.data.PlaybackStore
 import com.niki914.neomusic.data.PlayerUiPreferences
+import com.niki914.neomusic.home.HomeViewModel
 import com.niki914.neomusic.lyrics.data.KmpLyricsRepository
+import com.niki914.neomusic.palette.CoverPalette
 import com.niki914.neomusic.playback.AudioAnalysisStore
 import com.niki914.neomusic.playback.KmpInfiniteContinuationSource
 import com.niki914.neomusic.playback.KmpPlaybackReportBridge
@@ -18,6 +20,7 @@ import com.niki914.neomusic.playback.PlaybackConnection
 import com.niki914.neomusic.playback.PlayerLikeViewModel
 import com.niki914.neomusic.playback.PlayerUiController
 import com.niki914.neomusic.playback.SleepTimer
+import com.niki914.neomusic.search.SearchViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,6 +93,21 @@ class AppContainer private constructor(context: Context) {
         musicStore = runtime.musicStore,
         accountStore = runtime.accountStore,
         connection = playbackConnection,
+        scope = appScope,
+    )
+
+    val coverPalette: CoverPalette = CoverPalette(appContext, appScope)
+
+    val homeViewModel: HomeViewModel = HomeViewModel(
+        homeStore = runtime.homeStore,
+        accountStore = runtime.accountStore,
+        playbackConnection = playbackConnection,
+        scope = appScope,
+    )
+
+    val searchViewModel: SearchViewModel = SearchViewModel(
+        searchStore = runtime.searchStore,
+        playbackConnection = playbackConnection,
         scope = appScope,
     )
 

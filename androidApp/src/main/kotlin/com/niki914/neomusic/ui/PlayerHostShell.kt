@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.nevoit.material.clip.cornerMaskCover
 import com.nevoit.material.core.component.BottomPopupMenuHost
 import com.nevoit.material.core.component.ModalBottomDialogHost
+import com.nevoit.material.core.component.VGap
 import com.nevoit.material.core.utility.rememberColorProducer
 import com.nevoit.material.navigation.shape.deviceCornerShape
 import com.nevoit.material.theme.MaterialTheme
@@ -69,14 +70,19 @@ fun PlayerHostShell(
     onOpenArtist: (Long, String) -> Unit = { _, _ -> },
     onOpenAlbum: (Long, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
+    bottomBar: (@Composable () -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val hasSong by remember(connection) {
         connection.state.map { it.song != null }.distinctUntilChanged()
     }.collectAsState(initial = connection.state.value.song != null)
-    var miniHeightPx by remember { mutableFloatStateOf(0f) }
+    var bottomOverlayHeightPx by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
-    val bottomPadding: Dp = if (hasSong) with(density) { miniHeightPx.toDp() } else 0.dp
+    val bottomPadding: Dp = if (hasSong || bottomBar != null) {
+        with(density) { bottomOverlayHeightPx.toDp() }
+    } else {
+        0.dp
+    }
     val lyricsRenderCache = remember { LyricsRenderCache() }
 
     val navigationPageShape = deviceCornerShape()
@@ -143,26 +149,32 @@ fun PlayerHostShell(
                         .onGloballyPositioned(playerExpansion::onUnderlayPositioned)
                 ) {
                     content(PaddingValues(bottom = bottomPadding))
-                    if (hasSong) {
+                    if (hasSong || bottomBar != null) {
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .onGloballyPositioned {
-                                    miniHeightPx = it.size.height.toFloat()
+                                    bottomOverlayHeightPx = it.size.height.toFloat()
                                 }
                                 .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
                                 .padding(12.dp)
                                 .fillMaxWidth(),
                         ) {
-                            MiniPlayer(
-                                stateFlow = connection.state,
-                                onClick = { controller.open() },
-                                onTogglePlay = { connection.togglePlayPause() },
-                                onSkipNext = { connection.skipToNext() },
-                                containerColor = rememberColorProducer(barContainerColor),
-                                expansion = playerExpansion,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            if (hasSong) {
+                                MiniPlayer(
+                                    stateFlow = connection.state,
+                                    onClick = { controller.open() },
+                                    onTogglePlay = { connection.togglePlayPause() },
+                                    onSkipNext = { connection.skipToNext() },
+                                    containerColor = rememberColorProducer(barContainerColor),
+                                    expansion = playerExpansion,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                if (bottomBar != null) {
+                                    VGap()
+                                }
+                            }
+                            bottomBar?.invoke()
                         }
                     }
                 }

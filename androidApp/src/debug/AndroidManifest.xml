@@ -5,11 +5,6 @@
         <activity
             android:name="com.niki914.neomusic.debug.PlaybackDebugActivity"
             android:exported="true"
-            android:label="NeoMusic Playback Debug">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:label="NeoMusic Playback Debug" />
     </application>
 </manifest>

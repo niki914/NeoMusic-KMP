@@ -4,9 +4,10 @@
   "groups": [
     "p2a",
     "p2b",
-    "p4"
+    "p4",
+    "p5"
   ],
-  "file_count": 128,
+  "file_count": 137,
   "files": [
     {
       "group": "p2a",
@@ -904,6 +905,69 @@
       "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/PopupMenuShadow.kt",
       "sha256": "9c4bb0930711a97b3f14533c67ff6d250474297dd1a230b99a14de8d18091406",
       "bytes": 4672
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/MaterialShapeButton.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/MaterialShapeButton.kt",
+      "sha256": "506d3497e271c7b62d0d600f69c9ddb2052bec9c67d12edeb170eb7603d3bb37",
+      "bytes": 2353
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/NavigationBar.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/NavigationBar.kt",
+      "sha256": "5af01cddca564665ca83eb0c49e441a800cc14862c787471ecb44872c53f25e7",
+      "bytes": 12718
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/core/component/SegmentedControl.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/core/component/SegmentedControl.kt",
+      "sha256": "8ffa834d6ae9e2fe3399905953eb386f29f793445bdf2289c02b736457f459a1",
+      "bytes": 4512
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/navigation/CrossfadeNavContainer.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/navigation/CrossfadeNavContainer.kt",
+      "sha256": "b78bcab6a6b2b2f83e3a49d3e98fca205c824d271b89ebefd740dc5fc2d82f8b",
+      "bytes": 3901
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/navigation/NavigationCaller.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/navigation/NavigationCaller.kt",
+      "sha256": "4c0d1a4d0fb71bc4e1fc55b3e67909630e5c012ce0cfbf13b2b93384684da9de",
+      "bytes": 21440
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/navigation/NavigationCallerInput.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/navigation/NavigationCallerInput.kt",
+      "sha256": "2469d63ca5aaa49ee1f82617e26b572057e92d6ab7758ee22e74e18a07a74b62",
+      "bytes": 4017
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/navigation/NavigationHost.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/navigation/NavigationHost.kt",
+      "sha256": "eae33f4fe74db778480d574489f8bd00834cfe54dde288cf79ea4e4c48f81270",
+      "bytes": 42721
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/navigation/Navigator.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/navigation/Navigator.kt",
+      "sha256": "76a31f4529791e99c1766e84fce8702bef8ab1f0a94fe2c80a28458e6e4a7523",
+      "bytes": 7368
+    },
+    {
+      "group": "p5",
+      "upstream_path": "app/src/main/java/com/nevoit/material/navigation/PageViewModelStores.kt",
+      "local_path": "androidApp/src/main/java/com/nevoit/material/navigation/PageViewModelStores.kt",
+      "sha256": "0a2444153112e4e3bc38600a9a29238bfd2cddc694cd2aa4706bca3b736f55ab",
+      "bytes": 962
     }
   ]
 }
