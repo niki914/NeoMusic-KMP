@@ -11,6 +11,7 @@ xcuserdata/
 Config/*.local.xcconfig
 dist/
 .build-ipa/
+.build-mac/
 *.xcresult/
 *.ipa
 *.p12
@@ -43,3 +44,4 @@ local.properties
 **/.cxx/
 **/.externalNativeBuild/
 captures/
+.pi/

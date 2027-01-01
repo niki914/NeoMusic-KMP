@@ -34,11 +34,55 @@ fun extractAuthCredential(
 private fun normalizeCookieDomain(domain: String): String =
     domain.trim { it == '.' }.lowercase()
 
+fun splitSetCookieHeaders(headers: List<String>): List<String> =
+    headers.flatMap(::splitCombinedSetCookieHeader)
+
+private fun splitCombinedSetCookieHeader(header: String): List<String> {
+    if (header.indexOf(',') < 0) return listOf(header)
+    val result = mutableListOf<String>()
+    var start = 0
+    var inQuotes = false
+    var i = 0
+    while (i < header.length) {
+        val c = header[i]
+        if (c == '"' && (i == 0 || header[i - 1] != '\\')) {
+            inQuotes = !inQuotes
+        } else if (c == ',' && !inQuotes && startsNewCookiePair(header, i + 1)) {
+            val piece = header.substring(start, i).trim()
+            if (piece.isNotEmpty()) result += piece
+            start = i + 1
+        }
+        i++
+    }
+    val tail = header.substring(start).trim()
+    if (tail.isNotEmpty()) result += tail
+    return result
+}
+
+private fun startsNewCookiePair(header: String, fromIndex: Int): Boolean {
+    var j = fromIndex
+    while (j < header.length && (header[j] == ' ' || header[j] == '\t')) j++
+    var k = j
+    while (k < header.length) {
+        val ch = header[k]
+        if (ch == '=') return k > j
+        if (!isCookieTokenChar(ch)) return false
+        k++
+    }
+    return false
+}
+
+private fun isCookieTokenChar(ch: Char): Boolean {
+    val code = ch.code
+    if (code <= 0x20 || code >= 0x7F) return false
+    return ch !in "()<>@,;:\\\"/[]?={}"
+}
+
 fun parseSetCookieHeaders(
     headers: List<String>,
     defaultDomain: String,
     nowMs: Long = currentTimeMillis(),
-): List<RawHttpCookie> = headers.mapNotNull { header ->
+): List<RawHttpCookie> = splitSetCookieHeaders(headers).mapNotNull { header ->
     val parts = header.split(';')
     val first = parts.firstOrNull()?.trim() ?: return@mapNotNull null
     val eq = first.indexOf('=').takeIf { it > 0 } ?: return@mapNotNull null

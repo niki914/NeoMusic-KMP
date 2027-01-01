@@ -92,15 +92,18 @@ struct FrontendFormsPreview: View {
 
     private var loginPreview: some View {
         NavigationStack {
-            Color(.systemBackground)
-                .navigationTitle("登录网易云音乐")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button {} label: { LoginCompletionLabel(checking: true) }
-                            .disabled(true)
-                    }
-                }
+            VStack(spacing: 16) {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: 232, height: 232)
+                    .shadow(color: Color.black.opacity(0.08), radius: 10, y: 4)
+                    .overlay { ProgressView() }
+                Text("正在获取二维码…")
+                    .font(.subheadline.weight(.medium))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle("扫码登录")
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 
