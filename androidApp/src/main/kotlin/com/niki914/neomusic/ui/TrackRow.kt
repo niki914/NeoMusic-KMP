@@ -10,7 +10,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +74,7 @@ internal fun TrackRow(
     modifier: Modifier = Modifier,
     coverSize: Dp = 40.dp,
     coverVerticalPadding: Dp = 0.dp,
+    loadCover: Boolean = true,
 ) {
     val shape = position.roundedShape()
     val liked = showStar && isLiked
@@ -98,12 +104,14 @@ internal fun TrackRow(
                         .size(coverSize)
                         .clip(RoundedRectangle(8.dp)),
                 ) {
-                    AsyncImage(
-                        model = rememberCoverRequest(song.cover),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.matchParentSize(),
-                    )
+                    if (loadCover) {
+                        AsyncImage(
+                            model = rememberCoverRequest(song.cover),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                    }
                     if (connection != null && analysisStore != null) {
                         PlayingCoverIndicator(
                             isPlaying,
@@ -149,20 +157,49 @@ internal fun TrackRow(
                 }
             }
             HGap()
-            BottomPopupMenu(
-                menuContent = menuContent,
-                callerShape = remember { Capsule() },
-                callerContainerColor = TransparentBackground,
-            ) { openMenu ->
+            var menuActivated by remember { mutableStateOf(false) }
+            var pendingAutoOpen by remember { mutableStateOf(false) }
+            if (!menuActivated) {
                 CircleIconButton(
                     iconRes = R.drawable.ellipsis_vertical,
                     label = "更多",
                     background = TransparentBackground,
                     tint = contentVariant,
-                    onClick = openMenu,
+                    onClick = {
+                        menuActivated = true
+                        pendingAutoOpen = true
+                    },
                     enabled = playable,
                     iconSize = 24.dp,
                 )
+            } else {
+                BottomPopupMenu(
+                    menuContent = menuContent,
+                    callerShape = remember { Capsule() },
+                    callerContainerColor = TransparentBackground,
+                ) { openMenu ->
+                    LaunchedEffect(pendingAutoOpen) {
+                        if (!pendingAutoOpen) return@LaunchedEffect
+                        withFrameNanos { }
+                        withFrameNanos { }
+                        if (pendingAutoOpen) {
+                            pendingAutoOpen = false
+                            openMenu()
+                        }
+                    }
+                    CircleIconButton(
+                        iconRes = R.drawable.ellipsis_vertical,
+                        label = "更多",
+                        background = TransparentBackground,
+                        tint = contentVariant,
+                        onClick = {
+                            pendingAutoOpen = false
+                            openMenu()
+                        },
+                        enabled = playable,
+                        iconSize = 24.dp,
+                    )
+                }
             }
         }
 

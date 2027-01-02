@@ -123,4 +123,28 @@ class AndroidCredentialStoreTest {
         assertFalse(storageFile.exists())
         assertNull(newStore().read())
     }
+
+    @Test
+    fun cachesReadInMemoryUntilDeleted() = runBlocking {
+        var decryptCalls = 0
+        val delegate = AesGcmSessionCipher(secretKey)
+        val countingCipher = object : SessionCipher {
+            override fun encrypt(plaintext: ByteArray): ByteArray = delegate.encrypt(plaintext)
+            override fun decrypt(payload: ByteArray): ByteArray {
+                decryptCalls++
+                return delegate.decrypt(payload)
+            }
+        }
+        val writer = newStore()
+        writer.save(session)
+
+        val reader = AndroidCredentialStore(storageFile = storageFile, cipher = countingCipher)
+        assertEquals(session, reader.read())
+        assertEquals(session, reader.read())
+        assertEquals(1, decryptCalls)
+
+        reader.delete()
+        assertNull(reader.read())
+        assertEquals(1, decryptCalls)
+    }
 }

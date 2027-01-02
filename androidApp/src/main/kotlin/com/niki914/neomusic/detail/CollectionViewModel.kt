@@ -17,6 +17,8 @@ import com.niki914.neomusic.feature.account.NeteaseAccountStore
 import com.niki914.neomusic.feature.artist.ArtistDetailPart
 import com.niki914.neomusic.feature.artist.ArtistState
 import com.niki914.neomusic.feature.artist.NeteaseArtistStore
+import com.niki914.neomusic.feature.home.HomeState
+import com.niki914.neomusic.feature.home.NeteaseHomeStore
 import com.niki914.neomusic.feature.music.MusicState
 import com.niki914.neomusic.feature.music.NeteaseMusicStore
 import com.niki914.neomusic.home.Section
@@ -51,6 +53,7 @@ private const val LoadRetryBaseDelayMs = 800L
 
 class CollectionViewModel(
     private val musicStateFlow: StateFlow<MusicState>,
+    private val homeStateFlow: StateFlow<HomeState>,
     private val artistStateFlow: StateFlow<ArtistState>,
     private val accountStateFlow: StateFlow<AccountState>,
     val kind: CollectionKind,
@@ -58,33 +61,36 @@ class CollectionViewModel(
     private val titleHint: String,
     private val loadPlaylistRequest: suspend (Long) -> Unit,
     private val loadMorePlaylistRequest: suspend (Long) -> Unit,
+    private val loadHomeDetailRequest: suspend (Long, Boolean) -> DomainPlaylistDetail,
+    private val loadMoreHomeDetailRequest: suspend (Long) -> DomainPlaylistDetail,
     private val setPlaylistSubscribedRequest: suspend (Long, Boolean) -> Unit,
     private val loadAlbumRequest: suspend (Long) -> Unit,
     private val setAlbumSubscribedRequest: suspend (Long, Boolean) -> Unit,
     private val loadArtistRequest: suspend (Long) -> Unit,
     private val loadArtistSongsRequest: suspend (Long) -> Unit,
     private val setArtistSubscribedRequest: suspend (Long, Boolean) -> Unit,
-    private val playlistDetailRequest: suspend (Long, AuthCredential?) -> DomainPlaylistDetail,
     private val dailyRecommendationsRequest: suspend (AuthCredential) -> List<Track>,
     private val artistBiographyRequest: suspend (Long, AuthCredential?) -> String,
     private val similarTracksRequest: suspend (Long, AuthCredential?) -> List<Track>,
-    private val credentialProvider: () -> AuthCredential?,
+    private val credentialProvider: suspend () -> AuthCredential?,
     private val scope: CoroutineScope,
     private val retryDelay: suspend (Long) -> Unit = { delay(it) },
 ) : ViewModel() {
 
     constructor(
         musicStore: NeteaseMusicStore,
+        homeStore: NeteaseHomeStore,
         artistStore: NeteaseArtistStore,
         accountStore: NeteaseAccountStore,
         catalogGateway: CatalogGateway,
-        credentialProvider: () -> AuthCredential?,
+        credentialProvider: suspend () -> AuthCredential?,
         kind: CollectionKind,
         id: Long,
         titleHint: String = "",
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     ) : this(
         musicStateFlow = musicStore.state,
+        homeStateFlow = homeStore.state,
         artistStateFlow = artistStore.state,
         accountStateFlow = accountStore.state,
         kind = kind,
@@ -92,13 +98,14 @@ class CollectionViewModel(
         titleHint = titleHint,
         loadPlaylistRequest = { musicStore.loadPlaylist(it) },
         loadMorePlaylistRequest = { musicStore.loadMorePlaylist(it) },
+        loadHomeDetailRequest = { pid, force -> homeStore.detail(pid, force = force) },
+        loadMoreHomeDetailRequest = { pid -> homeStore.loadMoreDetail(pid) },
         setPlaylistSubscribedRequest = { pid, subscribed -> musicStore.setPlaylistSubscribed(pid, subscribed) },
         loadAlbumRequest = { artistStore.loadAlbum(it) },
         setAlbumSubscribedRequest = { pid, subscribed -> artistStore.setAlbumSubscribed(pid, subscribed) },
         loadArtistRequest = { artistStore.loadArtist(it) },
         loadArtistSongsRequest = { artistStore.loadArtistSongs(it) },
         setArtistSubscribedRequest = { pid, subscribed -> artistStore.setArtistSubscribed(pid, subscribed) },
-        playlistDetailRequest = { pid, credential -> catalogGateway.playlistDetail(pid, credential) },
         dailyRecommendationsRequest = { credential -> catalogGateway.dailyRecommendations(credential) },
         artistBiographyRequest = { pid, credential -> catalogGateway.artistBiography(pid, credential) },
         similarTracksRequest = { sid, credential -> catalogGateway.similarTracks(sid, credential, limit = 50) },
@@ -137,7 +144,6 @@ class CollectionViewModel(
     val authRequired: SharedFlow<Unit> = _authRequired.asSharedFlow()
 
     private val playlistLoadFinished = MutableStateFlow(false)
-    private val fallbackDetail = MutableStateFlow<DomainPlaylistDetail?>(null)
     private val dailyTracks = MutableStateFlow<List<Track>?>(null)
     private val dailyError = MutableStateFlow<String?>(null)
     private val biographyText = MutableStateFlow("")
@@ -154,8 +160,6 @@ class CollectionViewModel(
     private var moreWorksArtistId: Long = 0L
     private var similarRequested = false
     private var recommendationTracks: List<Song> = emptyList()
-    private var pendingTracks: Section<List<Song>>? = null
-    private var tracksRevealed = false
 
     val displayTitle: String
         get() {
@@ -169,8 +173,8 @@ class CollectionViewModel(
             @Suppress("UNCHECKED_CAST")
             combine(
                 musicStateFlow,
+                homeStateFlow,
                 artistStateFlow,
-                fallbackDetail,
                 dailyTracks,
                 biographyText,
                 similarAlbumsState,
@@ -185,8 +189,8 @@ class CollectionViewModel(
             ) { values ->
                 project(
                     music = values[0] as MusicState,
-                    artist = values[1] as ArtistState,
-                    fallback = values[2] as DomainPlaylistDetail?,
+                    home = values[1] as HomeState,
+                    artist = values[2] as ArtistState,
                     daily = values[3] as List<Track>?,
                     biography = values[4] as String,
                     similarAlbums = values[5] as Section<List<CollectionInfo>>,
@@ -201,24 +205,21 @@ class CollectionViewModel(
                 )
             }.collect { next ->
                 maybeLoadAlbumSections()
-                publish(next)
+                _state.value = next
             }
         }
-        startLoad()
+        startLoad(force = false)
     }
 
     fun load() {
         if (_state.value.dailyRefreshBusy) return
         loadJob?.cancel()
         similarJob?.cancel()
-        pendingTracks = null
-        tracksRevealed = true
-        fallbackDetail.value = null
         subscribedOverride.value = null
         loadError.value = null
         moreWorksArtistId = 0L
         similarRequested = false
-        startLoad()
+        startLoad(force = true)
     }
 
     fun loadHistoryDaily() = Unit
@@ -226,7 +227,6 @@ class CollectionViewModel(
     fun refreshDaily() {
         if (kind != CollectionKind.DAILY || id != 0L || _state.value.dailyRefreshBusy) return
         loadJob?.cancel()
-        revealTracks()
         vmScope.launch {
             when (loadDailyInternal()) {
                 DailyOutcome.SUCCESS -> dailyRefreshedState.value = true
@@ -236,12 +236,6 @@ class CollectionViewModel(
         }
     }
 
-    fun revealTracks() {
-        tracksRevealed = true
-        val pending = pendingTracks ?: return
-        pendingTracks = null
-        _state.update { it.copy(songs = pending) }
-    }
 
     fun toggleSubscribed() {
         val info = (_state.value.info as? Section.Ready)?.data ?: return
@@ -277,11 +271,19 @@ class CollectionViewModel(
     fun loadMore() {
         if (kind != CollectionKind.PLAYLIST && kind != CollectionKind.CHART) return
         if (loadingMoreState.value || !_state.value.hasMore) return
-        if (fallbackDetail.value != null && musicStateFlow.value.playlistTracks[id].isNullOrEmpty()) return
+        val useMusicStore = !musicStateFlow.value.playlistTracks[id].isNullOrEmpty() &&
+            id in musicStateFlow.value.morePlaylistIds
+        val useHomeStore = !useMusicStore &&
+            homeStateFlow.value.cachedDetails[id]?.isComplete == false
+        if (!useMusicStore && !useHomeStore) return
         vmScope.launch {
             loadingMoreState.value = true
             try {
-                loadMorePlaylistRequest(id)
+                if (useMusicStore) {
+                    loadMorePlaylistRequest(id)
+                } else {
+                    loadMoreHomeDetailRequest(id)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: DomainError.AuthenticationRequired) {
@@ -334,11 +336,11 @@ class CollectionViewModel(
         close()
     }
 
-    private fun startLoad() {
+    private fun startLoad(force: Boolean) {
         loadJob?.cancel()
         loadJob = vmScope.launch {
             when (kind) {
-                CollectionKind.PLAYLIST, CollectionKind.CHART -> loadPlaylistInternal()
+                CollectionKind.PLAYLIST, CollectionKind.CHART -> loadPlaylistInternal(force)
                 CollectionKind.ALBUM -> {
                     val result = retrying { loadAlbumRequest(id) }
                     result.exceptionOrNull()?.let { loadError.value = it.message ?: "加载失败" }
@@ -356,19 +358,22 @@ class CollectionViewModel(
         }
     }
 
-    private suspend fun loadPlaylistInternal() {
+    private suspend fun loadPlaylistInternal(force: Boolean) {
         playlistLoadFinished.value = false
         try {
-            val storeResult = retrying { loadPlaylistRequest(id) }
-            val hasStoreTracks = !musicStateFlow.value.playlistTracks[id].isNullOrEmpty()
-            val hasPlaylistMeta = musicStateFlow.value.playlists.any { it.id == id } ||
-                fallbackDetail.value?.playlist != null
-            if (!hasStoreTracks || !hasPlaylistMeta) {
-                val fallbackResult = retrying { playlistDetailRequest(id, credentialProvider()) }
-                fallbackResult.onSuccess { fallbackDetail.value = it }
-                fallbackResult.onFailure { error ->
-                    if (storeResult.isFailure || !hasPlaylistMeta || (!hasStoreTracks && fallbackDetail.value == null)) {
-                        loadError.value = error.message ?: storeResult.exceptionOrNull()?.message ?: "加载失败"
+            val isLibraryPlaylist = musicStateFlow.value.playlists.any { it.id == id }
+            if (isLibraryPlaylist) {
+                val storeResult = retrying { loadPlaylistRequest(id) }
+                storeResult.onFailure { error ->
+                    if (musicStateFlow.value.playlistTracks[id].isNullOrEmpty()) {
+                        loadError.value = error.message ?: "加载失败"
+                    }
+                }
+            } else {
+                val homeResult = retrying { loadHomeDetailRequest(id, force) }
+                homeResult.onFailure { error ->
+                    if (homeStateFlow.value.cachedDetails[id] == null) {
+                        loadError.value = error.message ?: "加载失败"
                     }
                 }
             }
@@ -448,25 +453,16 @@ class CollectionViewModel(
         }
     }
 
-    private fun publish(next: UiState) {
-        if (!tracksRevealed && next.songs !is Section.Loading) {
-            pendingTracks = next.songs
-            _state.value = next.copy(songs = Section.Loading)
-        } else {
-            _state.value = next
-        }
-    }
-
     private fun isFavoritesPlaylist(): Boolean {
         musicStateFlow.value.playlists.firstOrNull { it.id == id }?.let { return it.isFavorites }
-        return fallbackDetail.value?.playlist?.isFavorites == true
+        return homeStateFlow.value.cachedDetails[id]?.playlist?.isFavorites == true
     }
 
     @Suppress("UNCHECKED_CAST")
     private fun project(
         music: MusicState,
+        home: HomeState,
         artist: ArtistState,
-        fallback: DomainPlaylistDetail?,
         daily: List<Track>?,
         biography: String,
         similarAlbums: Section<List<CollectionInfo>>,
@@ -482,8 +478,6 @@ class CollectionViewModel(
         val likedIds = music.likedIds + music.favoritesTrackIds.toSet()
         val base = UiState(
             likedIds = likedIds,
-            hasMore = (kind == CollectionKind.PLAYLIST || kind == CollectionKind.CHART) &&
-                id in music.morePlaylistIds,
             loadingMore = loadingMore,
             subBusy = subBusy,
             dailyRefreshBusy = dailyBusy,
@@ -495,9 +489,15 @@ class CollectionViewModel(
                 val chart = kind == CollectionKind.CHART
                 val summary = music.playlists.firstOrNull { it.id == id }
                 val storeTracks = music.playlistTracks[id]?.mapNotNull { music.tracks[it] }.orEmpty()
-                val playlist = fallback?.playlist ?: summary
-                val favorites = summary?.isFavorites ?: fallback?.playlist?.isFavorites ?: false
+                val homeDetail = home.cachedDetails[id]
+                val playlist = homeDetail?.playlist ?: summary
+                val favorites = summary?.isFavorites ?: homeDetail?.playlist?.isFavorites ?: false
                 val isChart = chart || playlist?.isOfficialChart == true
+                val hasMore = when {
+                    storeTracks.isNotEmpty() -> id in music.morePlaylistIds
+                    homeDetail != null -> !homeDetail.isComplete
+                    else -> id in music.morePlaylistIds
+                }
                 val info = playlist?.let { domain ->
                     CollectionInfo(
                         kind = if (isChart) CollectionKind.CHART else CollectionKind.PLAYLIST,
@@ -507,7 +507,7 @@ class CollectionViewModel(
                         description = domain.description.orEmpty(),
                         cover = if (isChart) {
                             storeTracks.firstOrNull { !it.artworkUrl.isNullOrEmpty() }?.artworkUrl
-                                ?: fallback?.displayArtworkUrl(isChart = true)
+                                ?: homeDetail?.displayArtworkUrl(isChart = true)
                                 ?: domain.artworkUrl.orEmpty()
                         } else {
                             domain.artworkUrl.orEmpty()
@@ -518,10 +518,11 @@ class CollectionViewModel(
                             (summary?.isSubscribed ?: domain.isSubscribed) == true,
                     )
                 }
-                // WHY: playlistErrors is written by the never-throwing store load; projecting it while fallback retries run flashes a failure that self-heals
+                // WHY: playlistErrors is written by the never-throwing store load; projecting it while retries run flashes a failure that self-heals
                 val songsError = (if (playlistLoadFinished) music.playlistErrors[id] else null) ?: error
                 base.copy(
                     isFavorites = favorites,
+                    hasMore = hasMore,
                     info = when {
                         info != null -> Section.Ready(info)
                         songsError != null -> Section.Failed(songsError)
@@ -529,7 +530,7 @@ class CollectionViewModel(
                     },
                     songs = when {
                         storeTracks.isNotEmpty() -> Section.Ready(storeTracks.map { it.toCirroSong() })
-                        fallback != null -> Section.Ready(fallback.tracks.map { it.toCirroSong() })
+                        homeDetail != null -> Section.Ready(homeDetail.tracks.map { it.toCirroSong() })
                         songsError != null -> Section.Failed(songsError)
                         else -> Section.Loading
                     },
