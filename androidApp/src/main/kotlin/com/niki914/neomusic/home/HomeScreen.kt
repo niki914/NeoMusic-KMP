@@ -1,7 +1,6 @@
 // githooks:ignore-file file-token-limit
 package com.niki914.neomusic.home
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,7 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -57,11 +55,15 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -70,9 +72,18 @@ import coil3.request.transformations
 import com.kyant.shapes.RoundedRectangle
 import com.niki914.neomusic.R
 import com.niki914.neomusic.data.model.CollectionKind
+import com.niki914.neomusic.domain.model.HomeQuickAction
 import com.niki914.neomusic.data.model.QueueSource
 import com.niki914.neomusic.data.model.Session
 import com.niki914.neomusic.data.model.Song
+import com.niki914.neomusic.home.hero.HomeRibbonBackdrop
+import com.niki914.neomusic.home.hero.HomeRibbonPalette
+import com.niki914.neomusic.home.hero.HomeRibbonPaletteCache
+import com.niki914.neomusic.home.hero.PrivateRadarBackdrop
+import com.niki914.neomusic.home.hero.RadarHeroWaveBackdrop
+import com.niki914.neomusic.home.hero.RoamingFanBackdrop
+import com.niki914.neomusic.home.hero.SimilarArtistCardPalette
+import com.niki914.neomusic.home.hero.SimilarArtistCardPaletteCache
 import com.niki914.neomusic.palette.CoverPalette
 import com.niki914.neomusic.playback.AudioAnalysisStore
 import com.niki914.neomusic.playback.PlaybackConnection
@@ -112,20 +123,19 @@ private val CardWidth = 216.dp
 private val CardRise = 72.dp
 private val CardHeight = CardWidth + CardRise
 
+private val HeroCardWidth = CardWidth
+private val HeroCardHeight = CardHeight
+private val HeroCardCornerRadius = 20.dp
+private val HeroCardInset = 16.dp
+private val HeroCardTrailingInset = 14.dp
+
 private val CardPadding = 16.dp
 private val MemoryLabelFont = FontFamily(Font(R.font.inter_display_regular, FontWeight.Normal))
-
-private const val RadioTopTone = 20
-private const val RadioBottomTone = 45
-
-private const val RadioFadeMillis = 480
 
 private const val CreditLines = 2
 
 private const val CreditSeparator = ", "
 private const val CreditSuffix = "等"
-
-private const val Placeholder = "\u00A0"
 
 private val ShelfPadding = 12.dp
 
@@ -238,7 +248,7 @@ fun BoxScope.HomeRoute(
                 val rowState = rememberLazyListState()
                 val flingBehavior = rememberAppleMusicFlingBehavior(
                     state = rowState,
-                    itemWidth = CardWidth,
+                    itemWidth = HeroCardWidth,
                     itemSpacing = ShelfPadding,
                     itemCount = state.heroCards.size
                 )
@@ -345,7 +355,14 @@ internal fun HomeLargeCard(
     modifier: Modifier = Modifier,
     onOpenDisplayPage: OpenDisplayPage = { _, _ -> },
 ) {
-    val covers = rememberCovers(card.covers)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { isResumed = true }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { isResumed = false }
+    val visual = card.visual
+    val brandColor = (visual as? HeroVisual.Radar)?.theme?.brandColor ?: Color.White
     LargeCardFrame(
         key = card.key,
         action = card.action,
@@ -354,37 +371,364 @@ internal fun HomeLargeCard(
         onPlay = onPlay,
         onOpenDisplayPage = onOpenDisplayPage,
         failed = card.failed,
-        drawBackground = card.image !is HomeCardImage.ThreeCircles,
+        cardWidth = HeroCardWidth,
+        cardHeight = HeroCardHeight,
+        cornerRadius = HeroCardCornerRadius,
         modifier = modifier,
     ) {
-        when (val image = card.image) {
-            is HomeCardImage.Crop -> SingleCardImage(covers, palette, crop = true)
-            is HomeCardImage.SquareBlur -> SingleCardImage(covers, palette)
-            is HomeCardImage.ThreeCircles -> ThreeCirclesImage(image, palette)
+        when (visual) {
+            is HeroVisual.Ribbon -> RibbonHeroContent(visual, isResumed)
+            HeroVisual.HeartMode -> AnimatedBackdropHeroContent(
+                eyebrow = "从喜欢出发",
+                title = "心动模式",
+            ) { backdropModifier -> PrivateRadarBackdrop(isActive = isResumed, modifier = backdropModifier) }
+
+            HeroVisual.PrivateRoaming -> AnimatedBackdropHeroContent(
+                eyebrow = "探索更多音乐",
+                title = "漫游",
+            ) { backdropModifier -> RoamingFanBackdrop(isActive = isResumed, modifier = backdropModifier) }
+
+            is HeroVisual.Radar -> RadarHeroContent(visual, isResumed)
+            is HeroVisual.SimilarArtists -> SimilarArtistsHeroContent(visual)
+            is HeroVisual.FeaturedCover -> FeaturedCoverHeroContent(visual, palette)
         }
-        if (card.image !is HomeCardImage.ThreeCircles) CardShade()
-        CardTitle(card.title, card.failed, onRetry)
-        Text(
-            text = "NeoMusic",
-            style = MaterialTheme.type.body.copy(
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = (-0.5).sp,
-                shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.25f),
-                    offset = Offset(0f, 1f),
-                    blurRadius = 2f,
-                ),
-            ),
-            color = Color.White.copy(alpha = 0.92f),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 10.dp, end = 14.dp)
-                .graphicsLayer {
-                    scaleX = 1.2f
-                    transformOrigin = TransformOrigin(1f, 0.5f)
-                },
+        if (card.failed) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                LoadFailure(
+                    onRetry = onRetry,
+                    color = Color.White.copy(alpha = 0.6f),
+                    retryColor = Color.White,
+                )
+            }
+        }
+        HeroBrandBadge(
+            color = brandColor,
+            showShadow = when (visual) {
+                is HeroVisual.Radar -> visual.theme.needsDarkTextScrim
+                is HeroVisual.FeaturedCover -> true
+                else -> false
+            },
         )
+    }
+}
+
+@Composable
+private fun RibbonHeroContent(visual: HeroVisual.Ribbon, isActive: Boolean) {
+    val context = LocalContext.current
+    val credits = rememberHeroArtistCredits(visual.artistNames, visual.prefix)
+    val artworkUrl = visual.artworkUrl.orEmpty()
+    var palette by remember(artworkUrl) { mutableStateOf(HomeRibbonPaletteCache.cached(artworkUrl)) }
+    LaunchedEffect(artworkUrl) {
+        if (artworkUrl.isNotEmpty() && palette == null) {
+            palette = HomeRibbonPaletteCache.resolve(context, artworkUrl)
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        HomeRibbonBackdrop(
+            action = visual.action,
+            palette = palette ?: HomeRibbonPalette.GRAPHITE_SILVER,
+            isActive = isActive,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(bottom = 9.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = when (visual.action) {
+                    HomeQuickAction.STYLE_DAILY_SONGS -> "风格推荐"
+                    else -> "每日推荐"
+                },
+                style = MaterialTheme.type.body.copy(
+                    fontSize = 35.sp,
+                    lineHeight = 40.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = Color.White,
+                maxLines = 1,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = HeroCardInset),
+            )
+        }
+        if (credits.isNotEmpty()) {
+            Text(
+                text = credits,
+                style = MaterialTheme.type.footnote,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                color = Color.White.copy(alpha = 0.78f),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(
+                        start = HeroCardInset,
+                        bottom = HeroCardInset,
+                        end = HeroCardTrailingInset,
+                    ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AnimatedBackdropHeroContent(
+    eyebrow: String,
+    title: String,
+    backdrop: @Composable (Modifier) -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        backdrop(Modifier.fillMaxSize())
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(
+                    start = HeroCardInset,
+                    bottom = HeroCardInset,
+                    end = HeroCardTrailingInset,
+                ),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            HeroEyebrow(eyebrow)
+            HeroTitleText(title, Color.White, maxLines = 2)
+        }
+    }
+}
+
+@Composable
+private fun RadarHeroContent(visual: HeroVisual.Radar, isActive: Boolean) {
+    val credits = rememberHeroArtistCredits(visual.artistNames)
+    val theme = visual.theme
+    Box(Modifier.fillMaxSize()) {
+        RadarHeroWaveBackdrop(theme = theme, isActive = isActive, modifier = Modifier.fillMaxSize())
+        if (theme.needsDarkTextScrim) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.45f to Color.Transparent,
+                            0.74f to Color.Black.copy(alpha = 0.28f),
+                            1f to Color.Black.copy(alpha = 0.46f),
+                        )
+                    )
+            )
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(
+                    start = HeroCardInset,
+                    bottom = HeroCardInset,
+                    end = HeroCardTrailingInset,
+                ),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            HeroTitleText(visual.resolvedTitle, theme.brandColor, maxLines = 1)
+            if (credits.isNotEmpty()) HeroSubtitleText(credits, Color.White.copy(alpha = 0.78f))
+        }
+    }
+}
+
+@Composable
+private fun SimilarArtistsHeroContent(visual: HeroVisual.SimilarArtists) {
+    val context = LocalContext.current
+    val primaryUrl = visual.portraits.firstOrNull().orEmpty()
+    var palette by remember(primaryUrl) {
+        mutableStateOf(
+            SimilarArtistCardPaletteCache.cached(primaryUrl)
+                ?: SimilarArtistCardPalette.NeutralGraphite
+        )
+    }
+    LaunchedEffect(primaryUrl) {
+        if (primaryUrl.isNotEmpty()) {
+            palette = SimilarArtistCardPaletteCache.resolve(context, primaryUrl) ?: palette
+        }
+    }
+    val topColor by animateColorAsState(palette.topColor, tween(200), label = "similarArtistTop")
+    val bottomColor by animateColorAsState(
+        palette.bottomColor,
+        tween(200),
+        label = "similarArtistBottom",
+    )
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(topColor, bottomColor)))
+    ) {
+        visual.portraits.take(3).forEachIndexed { index, url ->
+            val spec = when (index) {
+                0 -> Triple(124.dp, if (visual.portraits.size == 1) 108.dp else 76.dp, 75.dp)
+                1 -> Triple(70.dp, 167.dp, 122.dp)
+                else -> Triple(63.dp, 111.dp, 166.dp)
+            }
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .offset(x = spec.second - spec.first / 2, y = spec.third - spec.first / 2)
+                    .size(spec.first)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.16f))
+            ) {
+                if (url.isNotEmpty()) {
+                    AsyncImage(
+                        model = rememberCoverRequest(url),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(
+                    start = HeroCardInset,
+                    bottom = HeroCardInset,
+                    end = HeroCardTrailingInset,
+                ),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            HeroEyebrow("相似艺人", Color.White.copy(alpha = 0.78f))
+            if (visual.resolvedTitle.isNotEmpty()) {
+                HeroTitleText(visual.resolvedTitle, Color.White, maxLines = 2)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeaturedCoverHeroContent(visual: HeroVisual.FeaturedCover, palette: CoverPalette) {
+    val covers = rememberCovers(visual.covers)
+    val formattedSubtitle = if (visual.creditArtistNames.isNotEmpty()) {
+        rememberHeroArtistCredits(visual.creditArtistNames, maxLines = visual.creditMaxLines)
+    } else {
+        visual.subtitle
+    }
+    Box(Modifier.fillMaxSize()) {
+        SingleCardImage(covers, palette, hero = true)
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.45f to Color.Transparent,
+                        0.74f to Color.Black.copy(alpha = 0.28f),
+                        1f to Color.Black.copy(alpha = 0.55f),
+                    )
+                )
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(
+                    start = HeroCardInset,
+                    bottom = HeroCardInset,
+                    end = HeroCardTrailingInset,
+                ),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (visual.eyebrow.isNotBlank()) {
+                HeroEyebrow(visual.eyebrow, Color.White.copy(alpha = 0.78f))
+            }
+            HeroTitleText(visual.title, Color.White, maxLines = 2)
+            if (formattedSubtitle.isNotBlank()) {
+                HeroSubtitleText(
+                    text = formattedSubtitle,
+                    color = Color.White.copy(alpha = 0.78f),
+                    maxLines = if (visual.creditArtistNames.isNotEmpty()) visual.creditMaxLines else 3,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroEyebrow(text: String, color: Color = Color.White.copy(alpha = 0.75f)) {
+    Text(
+        text = text,
+        style = MaterialTheme.type.footnote,
+        fontSize = 13.sp,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun HeroTitleText(text: String, color: Color, maxLines: Int) {
+    Text(
+        text = text,
+        style = MaterialTheme.type.subHeadline,
+        fontSize = 15.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = color,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun HeroSubtitleText(text: String, color: Color, maxLines: Int = 3) {
+    Text(
+        text = text,
+        style = MaterialTheme.type.footnote,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        color = color,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun BoxScope.HeroBrandBadge(color: Color, showShadow: Boolean) {
+    Text(
+        text = "NeoMusic",
+        style = MaterialTheme.type.body.copy(
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = (-0.5).sp,
+            shadow = Shadow(
+                color = Color.Black.copy(alpha = if (showShadow) 0.24f else 0f),
+                offset = Offset(0f, 1f),
+                blurRadius = 4f,
+            ),
+        ),
+        color = color,
+        modifier = Modifier
+            .align(Alignment.TopEnd)
+            .padding(top = 9.dp, end = 12.dp)
+            .graphicsLayer {
+                scaleX = 1.2f
+                transformOrigin = TransformOrigin(1f, 0.5f)
+            },
+    )
+}
+
+@Composable
+private fun rememberHeroArtistCredits(
+    names: List<String>,
+    prefix: String = "",
+    maxLines: Int = 3,
+): String {
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.type.footnote.copy(fontSize = 13.sp, lineHeight = 18.sp)
+    val widthPx = with(LocalDensity.current) {
+        (HeroCardWidth - HeroCardInset - HeroCardTrailingInset).roundToPx()
+    }
+    return remember(names, prefix, maxLines, style, widthPx) {
+        val formatted = formatArtistCredits(names, prefix) { text ->
+            measurer.measure(
+                text = AnnotatedString(text),
+                style = style,
+                constraints = Constraints(maxWidth = widthPx),
+            ).lineCount <= maxLines
+        }
+        if (formatted.isEmpty()) "" else prefix + formatted
     }
 }
 
@@ -399,9 +743,12 @@ private fun LargeCardFrame(
     onOpenDisplayPage: OpenDisplayPage = { _, _ -> },
     failed: Boolean = false,
     drawBackground: Boolean = true,
+    cardWidth: Dp = CardWidth,
+    cardHeight: Dp = CardHeight,
+    cornerRadius: Dp = 20.dp,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val shape = remember { RoundedRectangle(20.dp) }
+    val shape = remember(cornerRadius) { RoundedRectangle(cornerRadius) }
     val caller = rememberNavigationCaller(
         shape, MaterialTheme.colors.pageBackground,
         key = key,
@@ -409,8 +756,8 @@ private fun LargeCardFrame(
 
     Box(
         modifier = modifier
-            .width(CardWidth)
-            .height(CardHeight)
+            .width(cardWidth)
+            .height(cardHeight)
             .then(
                 if (action is HomeCardAction.Collection) Modifier.navigationCaller(caller)
                 else Modifier.clip(shape)
@@ -463,10 +810,14 @@ private fun SingleCardImage(
     palette: CoverPalette,
     crop: Boolean = false,
     meshCover: Boolean = false,
+    hero: Boolean = false,
 ) {
     val context = LocalContext.current
-    val imageModel =
-        if (crop) rememberCoverRequest(covers.current) else coverModel(covers.current, meshCover)
+    val imageModel = when {
+        hero -> heroCoverModel(covers.current)
+        crop -> rememberCoverRequest(covers.current)
+        else -> coverModel(covers.current, meshCover)
+    }
     if (imageModel != null) AsyncImage(
         model = imageModel,
         contentDescription = null,
@@ -478,69 +829,6 @@ private fun SingleCardImage(
         },
         contentScale = if (crop) ContentScale.Crop else ContentScale.FillBounds,
         modifier = Modifier.fillMaxSize(),
-    )
-}
-
-@Composable
-private fun BoxScope.CardTitle(title: HomeCardTitle, failed: Boolean, onRetry: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .align(Alignment.BottomStart)
-            .fillMaxWidth()
-            .padding(horizontal = CardPadding)
-            .padding(bottom = CardPadding),
-    ) {
-        when (title) {
-            is HomeCardTitle.Artists -> {
-                CardSubtitle(title.subtitle)
-                VGap(2.dp)
-                if (!failed) Text(
-                    text = title.artists.toCredit().ifEmpty { Placeholder },
-                    style = MaterialTheme.type.subHeadline,
-                    color = Color.White.copy(alpha = 0.78f),
-                    minLines = CreditLines,
-                    maxLines = CreditLines,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            is HomeCardTitle.Headline -> {
-                title.overline?.takeIf { it.isNotBlank() }?.let {
-                    CardSubtitle(it)
-                    VGap(2.dp)
-                }
-                Text(
-                    text = title.title,
-                    style = MaterialTheme.type.body,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                title.subtitle?.takeIf { it.isNotBlank() }?.let {
-                    VGap(2.dp)
-                    CardSubtitle(it)
-                }
-            }
-        }
-        if (failed) {
-            LoadFailure(
-                onRetry = onRetry,
-                modifier = Modifier,
-                color = Color.White.copy(alpha = 0.6f),
-                retryColor = Color.White,
-            )
-        }
-    }
-}
-
-@Composable
-private fun CardSubtitle(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.type.subHeadline2,
-        color = Color.White.copy(alpha = 0.78f),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
     )
 }
 
@@ -692,81 +980,6 @@ private fun BoxScope.MemoryPlaylistLabel(card: MemoryHomeCard) {
     }
 }
 
-
-@Composable
-private fun BoxScope.ThreeCirclesImage(image: HomeCardImage.ThreeCircles, palette: CoverPalette) {
-    val heroCover = image.main
-
-    val cached = remember(heroCover) { palette.cached(heroCover) }
-    var seed by remember(heroCover) { mutableStateOf(cached) }
-    var colorReady by remember(heroCover) { mutableStateOf(cached != null) }
-    LaunchedEffect(heroCover) {
-        if (cached == null) seed = palette.seed(heroCover)
-        colorReady = true
-    }
-
-    val imageTotal = image.covers.size
-    var settled by remember(image) { mutableStateOf(emptySet<String>()) }
-    val imagesReady = settled.size >= imageTotal
-
-    val gate = remember(heroCover) { Animatable(if (cached != null) 1f else 0f) }
-    LaunchedEffect(image, imagesReady, colorReady) {
-        if (imagesReady && colorReady && gate.value < 1f) {
-            gate.animateTo(1f, tween(RadioFadeMillis, easing = FastOutSlowInEasing))
-        }
-    }
-
-    val fallback = MaterialTheme.colors.cardBackground
-
-    Box(
-        modifier = Modifier
-            .matchParentSize()
-            .graphicsLayer { alpha = gate.value }
-            .drawBehind {
-                val topColor = seed?.let { Color(it.primaryTone(RadioTopTone)) } ?: fallback
-                val bottomColor = seed?.let { Color(it.primaryTone(RadioBottomTone)) } ?: fallback
-                drawRect(Brush.verticalGradient(listOf(topColor, bottomColor)))
-            },
-    ) {
-        if (heroCover.isNotEmpty()) {
-            CardCircle(heroCover, size = 112.dp, x = 16.dp, y = 16.dp) {
-                settled = settled + "hero"
-            }
-        }
-        if (image.second.isNotEmpty()) {
-            CardCircle(image.second, size = 80.dp, x = 120.dp, y = 88.dp) {
-                settled = settled + "guest0"
-            }
-        }
-        if (image.third.isNotEmpty()) {
-            CardCircle(image.third, size = 64.dp, x = 56.dp, y = 136.dp) {
-                settled = settled + "guest1"
-            }
-        }
-    }
-}
-
-@Composable
-private fun BoxScope.CardCircle(
-    url: String,
-    size: Dp,
-    x: Dp,
-    y: Dp,
-    onSettled: () -> Unit = {},
-) {
-    AsyncImage(
-        model = rememberCoverRequest(url),
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        onSuccess = { onSettled() },
-        onError = { onSettled() },
-        modifier = Modifier
-            .align(Alignment.TopStart)
-            .offset(x = x, y = y)
-            .size(size)
-            .clip(CircleShape),
-    )
-}
 
 @Composable
 internal fun PlaylistShelf(
@@ -1012,6 +1225,33 @@ private fun SongRow(
             tint = MaterialTheme.colors.content,
             onClick = onClick,
         )
+    }
+}
+
+@Composable
+private fun heroCoverModel(url: String?): Any? {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val width = with(density) { HeroCardWidth.roundToPx() }
+    val height = with(density) { HeroCardHeight.roundToPx() }
+    return remember(url, width, height) {
+        url?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .size(width, height)
+                .transformations(
+                    listOf(
+                        ReflectionTransformation(
+                            context = context,
+                            squareDp = HeroCardWidth.value,
+                            riseDp = CardRise.value,
+                            bleedDp = CardRise.value * 0.5f,
+                        ),
+                    )
+                )
+                .crossfade(true)
+                .build()
+        }
     }
 }
 
