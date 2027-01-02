@@ -6,8 +6,6 @@ import com.niki914.neomusic.data.model.QueueSource
 import com.niki914.neomusic.data.model.Session
 import com.niki914.neomusic.data.model.Song
 import com.niki914.neomusic.domain.model.DomainError
-import com.niki914.neomusic.domain.model.HomeHeroCard
-import com.niki914.neomusic.domain.model.HomeHeroCardKind
 import com.niki914.neomusic.domain.model.HomeQuickAction
 import com.niki914.neomusic.domain.model.HomeQuickActionResult
 import com.niki914.neomusic.domain.model.Track
@@ -24,6 +22,7 @@ import com.niki914.neomusic.mapper.toCirroDisplayBlocks
 import com.niki914.neomusic.mapper.toCirroMemoryPlaylists
 import com.niki914.neomusic.mapper.toCirroSession
 import com.niki914.neomusic.mapper.toCirroSong
+import com.niki914.neomusic.playback.NowPlaying
 import com.niki914.neomusic.playback.PlaybackConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -33,9 +32,12 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 sealed interface Section<out T> {
@@ -47,11 +49,6 @@ sealed interface Section<out T> {
 @Suppress("UNCHECKED_CAST")
 val <T> Section<T>.dataOrNull: T?
     get() = (this as? Section.Ready<T>)?.data
-
-data class EntryDetail(
-    val covers: List<String> = emptyList(),
-    val artists: List<String> = emptyList(),
-)
 
 data class ShelfCard(
     val id: Long,
@@ -91,6 +88,7 @@ class HomeViewModel(
     private val playlistTracksRequest: suspend (Long) -> List<Track>,
     private val playSongsRequest: (List<Song>, Int, QueueSource?) -> Unit,
     private val scope: CoroutineScope,
+    private val currentSongFlow: Flow<NowPlaying?> = MutableStateFlow(null),
 ) : ViewModel() {
 
     constructor(
@@ -115,6 +113,7 @@ class HomeViewModel(
             playbackConnection.playSongs(songs, index, source)
         },
         scope = scope,
+        currentSongFlow = playbackConnection.state.map { it.song }.distinctUntilChanged(),
     )
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -128,8 +127,8 @@ class HomeViewModel(
 
     init {
         scope.launch {
-            combine(homeStateFlow, accountStateFlow) { home, account ->
-                project(home, account)
+            combine(homeStateFlow, accountStateFlow, currentSongFlow) { home, account, currentSong ->
+                project(home, account, currentSong)
             }.collect { _uiState.value = it }
         }
         scope.launch {
@@ -189,16 +188,16 @@ class HomeViewModel(
             ?: "快捷播放"
 
     private suspend fun resolveQuickActionTracks(actionKey: String): List<Track> {
-        if (actionKey.startsWith(SimilarArtistPrefix)) {
-            val (cardId, ids) = parseStationKey(actionKey.removePrefix(SimilarArtistPrefix))
+        if (actionKey.startsWith(SimilarArtistStationPrefix)) {
+            val (cardId, ids) = parseStationKey(actionKey.removePrefix(SimilarArtistStationPrefix))
             return performSimilarArtistStationRequest(cardId, ids)
         }
-        if (actionKey.startsWith(SimilarSongPrefix)) {
-            val (cardId, ids) = parseStationKey(actionKey.removePrefix(SimilarSongPrefix))
+        if (actionKey.startsWith(SimilarSongStationPrefix)) {
+            val (cardId, ids) = parseStationKey(actionKey.removePrefix(SimilarSongStationPrefix))
             return performSimilarSongStationRequest(cardId, ids)
         }
         val action = HomeQuickAction.entries.firstOrNull {
-            it.name == actionKey.removePrefix(QuickPrefix)
+            it.name == actionKey.removePrefix(HeroQuickPrefix)
         } ?: return emptyList()
         return when (val result = performQuickActionRequest(action)) {
             is HomeQuickActionResult.Daily -> result.snapshot.tracks
@@ -212,12 +211,19 @@ class HomeViewModel(
         }
     }
 
-    private fun project(home: HomeState, account: AccountState): HomeUiState {
+    private fun project(home: HomeState, account: AccountState, currentSong: NowPlaying?): HomeUiState {
         val domainHeroes = home.heroCards
-        val heroes = (if (domainHeroes.isEmpty()) {
-            home.fallbackHeroCards()
-        } else {
-            domainHeroes.mapNotNull { home.toUiHomeCard(it) }
+        val hasHomeContent = home.feed != null ||
+            home.daily != null ||
+            home.styleDaily != null ||
+            home.recommendations.isNotEmpty() ||
+            home.charts != null ||
+            home.newSongs != null ||
+            home.followedReleases != null
+        val heroes = (when {
+            domainHeroes.isNotEmpty() -> domainHeroes.mapNotNull { home.toUiHomeCard(it) }
+            hasHomeContent -> home.fallbackHeroCards(currentSong)
+            else -> emptyList()
         }).distinctByKindAndId()
         val shelves = buildList<HomeShelfItem> {
             addAll(
@@ -307,102 +313,6 @@ class HomeViewModel(
         )
     }
 
-    private fun HomeState.toUiHomeCard(card: HomeHeroCard): HomeCard? {
-        val badgeCovers = card.artists.orEmpty().mapNotNull { it.artworkUrl?.takeIf { url -> url.isNotEmpty() } }
-        val badgeNames = card.artists.orEmpty().map { it.name }.filter { it.isNotBlank() }
-        return when (card.kind) {
-            HomeHeroCardKind.PLACEHOLDER -> null
-            HomeHeroCardKind.DAILY_SONGS -> {
-                val tracks = daily?.tracks.orEmpty()
-                quickActionCard(
-                    key = "hero:${card.id}",
-                    actionKey = QuickPrefix + HomeQuickAction.DAILY_SONGS.name,
-                    title = card.title,
-                    eyebrow = card.eyebrow,
-                    subtitle = card.subtitle,
-                    covers = coverCandidates(tracks, card.artworkUrl),
-                )
-            }
-            HomeHeroCardKind.STYLE_DAILY_SONGS -> {
-                val tracks = styleDaily?.tracks.orEmpty()
-                quickActionCard(
-                    key = "hero:${card.id}",
-                    actionKey = QuickPrefix + HomeQuickAction.STYLE_DAILY_SONGS.name,
-                    title = card.title,
-                    eyebrow = card.eyebrow,
-                    subtitle = card.subtitle,
-                    covers = coverCandidates(tracks, card.artworkUrl),
-                )
-            }
-            HomeHeroCardKind.HEART_MODE -> quickActionCard(
-                key = "hero:${card.id}",
-                actionKey = QuickPrefix + HomeQuickAction.HEART_MODE.name,
-                title = card.title,
-                eyebrow = card.eyebrow,
-                subtitle = card.subtitle,
-                covers = listOfNotNull(card.seedTrack?.artworkUrl?.takeIf { it.isNotEmpty() }, card.artworkUrl) + badgeCovers,
-            )
-            HomeHeroCardKind.PRIVATE_ROAMING -> quickActionCard(
-                key = "hero:${card.id}",
-                actionKey = QuickPrefix + HomeQuickAction.PRIVATE_ROAMING.name,
-                title = card.title,
-                eyebrow = card.eyebrow,
-                subtitle = card.subtitle,
-                covers = listOfNotNull(card.seedTrack?.artworkUrl?.takeIf { it.isNotEmpty() }, card.artworkUrl) + badgeCovers,
-            )
-            HomeHeroCardKind.PLAYLIST -> {
-                val id = card.resourceId.toLongOrNull()?.takeIf { it > 0L } ?: return null
-                val tracks = cachedDetails[id]?.tracks.orEmpty()
-                val artists = HomeSelectors.uniqueArtistNames(tracks).ifEmpty { badgeNames }
-                entryCard(
-                    title = card.title,
-                    kind = CollectionKind.PLAYLIST,
-                    id = id,
-                    detail = Section.Ready(
-                        EntryDetail(
-                            covers = coverCandidates(tracks, card.artworkUrl),
-                            artists = artists,
-                        )
-                    ),
-                )
-            }
-            HomeHeroCardKind.SIMILAR_ARTIST -> {
-                val ids = card.parsedResourceIds.ifEmpty {
-                    card.artists.orEmpty().map { it.id }.filter { it > 0L }
-                }
-                quickActionCard(
-                    key = "hero:${card.id}",
-                    actionKey = SimilarArtistPrefix + card.id + ":" + ids.joinToString(","),
-                    title = card.title,
-                    eyebrow = card.eyebrow,
-                    subtitle = card.subtitle,
-                    covers = badgeCovers.ifEmpty { listOfNotNull(card.artworkUrl) },
-                )
-            }
-            HomeHeroCardKind.SIMILAR_SONG -> {
-                val ids = card.parsedResourceIds.ifEmpty {
-                    listOfNotNull(card.seedTrackId?.takeIf { it > 0L })
-                }
-                quickActionCard(
-                    key = "hero:${card.id}",
-                    actionKey = SimilarSongPrefix + card.id + ":" + ids.joinToString(","),
-                    title = card.title,
-                    eyebrow = card.eyebrow,
-                    subtitle = card.subtitle,
-                    covers = listOfNotNull(
-                        card.seedTrack?.artworkUrl?.takeIf { it.isNotEmpty() },
-                        card.artworkUrl,
-                    ) + badgeCovers,
-                )
-            }
-        }
-    }
-
-    private companion object {
-        const val QuickPrefix = "quick:"
-        const val SimilarArtistPrefix = "similarArtist:"
-        const val SimilarSongPrefix = "similarSong:"
-    }
 }
 
 private fun parseStationKey(rest: String): Pair<String, List<Long>> {

@@ -27,6 +27,7 @@ import com.niki914.neomusic.feature.home.HomeEffect
 import com.niki914.neomusic.feature.home.HomeIntent
 import com.niki914.neomusic.feature.home.HomeRetrySource
 import com.niki914.neomusic.feature.home.HomeState
+import com.niki914.neomusic.home.hero.RadarPlaylistTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -160,10 +161,13 @@ class HomeViewModelTest {
         assertEquals(2, state.heroCards.size)
         val radar = state.heroCards[0]
         assertEquals(HomeCardAction.Collection(CollectionKind.PLAYLIST, 3136952023L, "私人雷达"), radar.action)
-        assertEquals(listOf("https://img/radar.jpg"), radar.covers)
+        val radarVisual = radar.visual as HeroVisual.Radar
+        assertEquals(RadarPlaylistTheme.PRIVATE_RADAR, radarVisual.theme)
+        assertEquals("私人雷达", radarVisual.resolvedTitle)
+        assertTrue(radar.covers.isEmpty())
         val heart = state.heroCards[1]
-        assertEquals(HomeCardAction.QuickAction("quick:HEART_MODE", "每日心动"), heart.action)
-        assertEquals(listOf("https://img/7.jpg"), (heart.image as HomeCardImage.SquareBlur).covers)
+        assertEquals(HomeCardAction.QuickAction("quick:HEART_MODE", "心动模式"), heart.action)
+        assertTrue(heart.visual is HeroVisual.HeartMode)
 
         assertEquals(1, state.shelves.size)
         val shelf = state.shelves.single() as CoverShelf
@@ -186,16 +190,26 @@ class HomeViewModelTest {
         val viewModel = harness.viewModel(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
 
         val heroes = viewModel.uiState.value.heroCards
-        assertEquals(2, heroes.size)
+        assertEquals(4, heroes.size)
         assertEquals(
             HomeCardAction.QuickAction("quick:DAILY_SONGS", "每日推荐"),
             heroes[0].action,
         )
-        assertEquals(listOf("https://img/1.jpg", "https://img/2.jpg"), heroes[0].covers)
+        assertEquals(listOf("https://img/1.jpg"), heroes[0].covers)
+        assertEquals(
+            listOf("Artist1", "Artist2"),
+            (heroes[0].visual as HeroVisual.Ribbon).artistNames,
+        )
         assertEquals(
             HomeCardAction.Collection(CollectionKind.PLAYLIST, 123L, "每日歌单"),
             heroes[1].action,
         )
+        assertEquals(
+            "精选歌单",
+            (heroes[1].visual as HeroVisual.FeaturedCover).eyebrow,
+        )
+        assertTrue(heroes[2].visual is HeroVisual.HeartMode)
+        assertTrue(heroes[3].visual is HeroVisual.PrivateRoaming)
     }
 
     @Test
@@ -301,7 +315,7 @@ class HomeViewModelTest {
         assertEquals(listOf(1L, 2L), songs.map { it.id })
         assertEquals(listOf("Artist1", "Artist2"), songs.map { it.artistText })
         assertEquals(0, index)
-        assertEquals("每日心动", source?.title)
+        assertEquals("心动模式", source?.title)
     }
 
     @Test
@@ -354,32 +368,6 @@ class HomeViewModelTest {
 
         assertEquals("网络异常", deferred.await())
         assertTrue(harness.played.isEmpty())
-    }
-
-    @Test
-    fun heroCardUsesSquareBlurForOneCoverAndThreeCirclesForThreeCovers() {
-        val one = quickActionCard(
-            key = "hero:one",
-            actionKey = "quick:HEART_MODE",
-            title = "每日心动",
-            eyebrow = "",
-            subtitle = "",
-            covers = listOf("https://img/1.jpg"),
-        )
-        assertEquals(listOf("https://img/1.jpg"), (one.image as HomeCardImage.SquareBlur).covers)
-
-        val three = quickActionCard(
-            key = "hero:three",
-            actionKey = "quick:HEART_MODE",
-            title = "每日心动",
-            eyebrow = "",
-            subtitle = "",
-            covers = listOf("https://img/1.jpg", "https://img/2.jpg", "https://img/3.jpg"),
-        )
-        val image = three.image as HomeCardImage.ThreeCircles
-        assertEquals("https://img/1.jpg", image.main)
-        assertEquals("https://img/2.jpg", image.second)
-        assertEquals("https://img/3.jpg", image.third)
     }
 
     @Test

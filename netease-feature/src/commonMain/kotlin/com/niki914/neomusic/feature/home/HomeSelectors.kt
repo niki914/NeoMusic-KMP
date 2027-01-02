@@ -1,3 +1,4 @@
+// githooks:ignore-file file-token-limit
 package com.niki914.neomusic.feature.home
 
 import com.niki914.neomusic.domain.model.DailySnapshot
@@ -217,32 +218,103 @@ object HomeSelectors {
     fun heroReleaseCandidates(state: HomeState): List<HeroReleaseCandidate> {
         val candidates = mutableListOf<HeroReleaseCandidate>()
         val seenAlbumIds = mutableSetOf<Long>()
+        val seenSemanticKeys = mutableSetOf<String>()
+        val seenArtworkUrls = mutableSetOf<String>()
+        fun consider(resource: HomeResource, isFollowedArtist: Boolean): Boolean {
+            if (!resource.isDisplayable || resource.resourceType?.lowercase() != "album") return false
+            val id = resource.numericId ?: return false
+            if (id <= 0L || id in seenAlbumIds) return false
+            val semanticKey = normalizeHeroReleaseKey(resource.title, resource.uiElement?.subTitle?.title)
+            if (semanticKey.isNotEmpty() && semanticKey in seenSemanticKeys) return false
+            val normalizedTitle = normalizeHeroTitle(resource.title)
+            val artworkKey = normalizeHeroArtworkUrl(resource.artworkUrl)
+                .takeIf { normalizedTitle.isNotEmpty() && it.isNotEmpty() }
+                ?.let { "$normalizedTitle|$it" }
+            if (artworkKey != null && artworkKey in seenArtworkUrls) return false
+            seenAlbumIds.add(id)
+            if (semanticKey.isNotEmpty()) seenSemanticKeys.add(semanticKey)
+            if (artworkKey != null) seenArtworkUrls.add(artworkKey)
+            candidates.add(HeroReleaseCandidate(resource, isFollowedArtist = isFollowedArtist))
+            return candidates.size >= 2
+        }
         val followedSources = listOfNotNull(
             state.followedReleases,
             state.feed?.blocks?.firstOrNull { it.blockCode == SUBSCRIBED_ARTIST_NEW_BLOCK_CODE },
         )
         for (block in followedSources) {
             for (resource in block.resources) {
-                if (!resource.isDisplayable || resource.resourceType?.lowercase() != "album") continue
-                val id = resource.numericId ?: continue
-                if (id > 0L && seenAlbumIds.add(id)) {
-                    candidates.add(HeroReleaseCandidate(resource, isFollowedArtist = true))
-                    if (candidates.size >= 2) return candidates
-                }
+                if (consider(resource, isFollowedArtist = true)) return candidates
             }
         }
         for (block in state.displayFeedBlocks) {
             if (!block.blockCode.startsWith(NEW_ALBUM_NEW_SONG_PREFIX)) continue
             for (resource in block.resources) {
-                if (!resource.isDisplayable || resource.resourceType?.lowercase() != "album") continue
-                val id = resource.numericId ?: continue
-                if (id > 0L && seenAlbumIds.add(id)) {
-                    candidates.add(HeroReleaseCandidate(resource, isFollowedArtist = false))
-                    if (candidates.size >= 2) return candidates
-                }
+                if (consider(resource, isFollowedArtist = false)) return candidates
             }
         }
         return candidates
+    }
+
+    fun normalizeHeroReleaseKey(title: String, artist: String?): String {
+        val normalizedTitle = normalizeHeroTitle(title)
+        if (normalizedTitle.isEmpty()) return ""
+        return "$normalizedTitle|${normalizeHeroText(artist.orEmpty())}"
+    }
+
+    private val heroEditionTags = setOf(
+        "explicit",
+        "clean",
+        "deluxe",
+        "deluxe edition",
+        "deluxe version",
+        "explicit version",
+        "clean version",
+    )
+
+    private fun normalizeHeroTitle(title: String): String {
+        var result = normalizeHeroText(title)
+        while (true) {
+            val (start, tag) = trailingBracketSuffix(result) ?: break
+            if (tag !in heroEditionTags) break
+            result = result.substring(0, start).trim()
+            if (result.isEmpty()) break
+        }
+        return result
+    }
+
+    private fun trailingBracketSuffix(value: String): Pair<Int, String>? {
+        val open = when (value.lastOrNull()) {
+            ')' -> '('
+            ']' -> '['
+            else -> return null
+        }
+        val start = value.lastIndexOf(open)
+        if (start < 0) return null
+        return start to value.substring(start + 1, value.length - 1).trim()
+    }
+
+    private fun normalizeHeroText(raw: String): String = raw
+        .trim()
+        .lowercase()
+        .replace('（', '(')
+        .replace('）', ')')
+        .replace('［', '[')
+        .replace('］', ']')
+        .replace('–', '-')
+        .replace('—', '-')
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    private fun normalizeHeroArtworkUrl(raw: String?): String {
+        val withoutQuery = raw.orEmpty().trim().substringBefore('?').substringBefore('#').trim()
+        if (withoutQuery.isEmpty()) return ""
+        val lowered = withoutQuery.lowercase()
+        val withoutScheme = when {
+            lowered.startsWith("https://") -> withoutQuery.substring(8)
+            lowered.startsWith("http://") -> withoutQuery.substring(7)
+            else -> withoutQuery
+        }
+        return withoutScheme.trim().lowercase().trimEnd('/')
     }
 
     fun heroFeaturedPlaylists(state: HomeState): List<HomeResource> {
