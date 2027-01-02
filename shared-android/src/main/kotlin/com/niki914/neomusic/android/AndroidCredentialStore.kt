@@ -143,6 +143,12 @@ class AndroidCredentialStore(
 ) : CredentialStore {
     private val mutex = Mutex()
 
+    @Volatile
+    private var cachedLoaded: Boolean = false
+
+    @Volatile
+    private var cachedSession: SavedSession? = null
+
     @Serializable
     private data class SavedSessionDto(
         val userId: Long,
@@ -154,56 +160,63 @@ class AndroidCredentialStore(
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    override suspend fun read(): SavedSession? = mutex.withLock {
-        withContext(ioDispatcher) {
-            if (!storageFile.exists()) return@withContext null
-            val payload = try {
-                storageFile.readBytes()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                throw DomainError.CredentialStoreFailure(
-                    STORE_FAILURE_STATUS,
-                    "Failed to read saved session: ${error.message}",
+    override suspend fun read(): SavedSession? {
+        if (cachedLoaded) return cachedSession
+        return mutex.withLock {
+            if (cachedLoaded) return@withLock cachedSession
+            val loaded = withContext(ioDispatcher) {
+                if (!storageFile.exists()) return@withContext null
+                val payload = try {
+                    storageFile.readBytes()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    throw DomainError.CredentialStoreFailure(
+                        STORE_FAILURE_STATUS,
+                        "Failed to read saved session: ${error.message}",
+                    )
+                }
+                val plaintext = try {
+                    cipher.decrypt(payload)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: AEADBadTagException) {
+                    throw DomainError.InvalidSavedSession
+                } catch (error: Exception) {
+                    throw DomainError.CredentialStoreFailure(
+                        STORE_FAILURE_STATUS,
+                        "Failed to decrypt saved session: ${error.message}",
+                    )
+                }
+                val dto = try {
+                    json.decodeFromString<SavedSessionDto>(plaintext.decodeToString())
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: SerializationException) {
+                    throw DomainError.InvalidSavedSession
+                } catch (_: IllegalArgumentException) {
+                    throw DomainError.InvalidSavedSession
+                }
+                if (dto.userId <= 0L) throw DomainError.InvalidSavedSession
+                val credential = try {
+                    AuthCredential(dto.token, dto.csrfToken)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: DomainError) {
+                    throw DomainError.InvalidSavedSession
+                }
+                SavedSession(
+                    profile = UserProfile(
+                        userId = dto.userId,
+                        nickname = dto.nickname,
+                        avatarUrl = dto.avatarUrl,
+                    ),
+                    credential = credential,
                 )
             }
-            val plaintext = try {
-                cipher.decrypt(payload)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: AEADBadTagException) {
-                throw DomainError.InvalidSavedSession
-            } catch (error: Exception) {
-                throw DomainError.CredentialStoreFailure(
-                    STORE_FAILURE_STATUS,
-                    "Failed to decrypt saved session: ${error.message}",
-                )
-            }
-            val dto = try {
-                json.decodeFromString<SavedSessionDto>(plaintext.decodeToString())
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: SerializationException) {
-                throw DomainError.InvalidSavedSession
-            } catch (_: IllegalArgumentException) {
-                throw DomainError.InvalidSavedSession
-            }
-            if (dto.userId <= 0L) throw DomainError.InvalidSavedSession
-            val credential = try {
-                AuthCredential(dto.token, dto.csrfToken)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: DomainError) {
-                throw DomainError.InvalidSavedSession
-            }
-            SavedSession(
-                profile = UserProfile(
-                    userId = dto.userId,
-                    nickname = dto.nickname,
-                    avatarUrl = dto.avatarUrl,
-                ),
-                credential = credential,
-            )
+            cachedSession = loaded
+            cachedLoaded = true
+            loaded
         }
     }
 
@@ -238,6 +251,8 @@ class AndroidCredentialStore(
                     )
                 }
             }
+            cachedSession = session
+            cachedLoaded = true
         }
     }
 
@@ -261,6 +276,8 @@ class AndroidCredentialStore(
                     )
                 }
             }
+            cachedSession = null
+            cachedLoaded = true
         }
     }
 

@@ -87,6 +87,7 @@ import com.niki914.neomusic.playback.pearmesh.memoryCoverPaletteKey
 import com.niki914.neomusic.playback.pearmesh.prepareMemoryCoverPalette
 import com.niki914.neomusic.ui.BottomShade
 import com.niki914.neomusic.ui.LoadFailure
+import com.niki914.neomusic.ui.LoadingMore
 import com.niki914.neomusic.ui.ExplicitText
 import com.niki914.neomusic.ui.ReflectionTransformation
 import com.niki914.neomusic.ui.SongMenuContent
@@ -121,9 +122,11 @@ import com.nevoit.material.theme.local.ProvideContentColor
 import com.nevoit.material.theme.tokens.Springs
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private const val PageColorMs = 500
+private const val TrackRevealProgress = 0.85f
 
 @Composable
 fun CollectionRoute(
@@ -158,7 +161,6 @@ fun CollectionRoute(
 ) {
     val remoteState by viewModel.state.collectAsStateWithLifecycle()
     val state = remoteState
-    var tracksRevealed by rememberSaveable(kind, id) { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val resolvedPalette = palette ?: remember(context, scope) { CoverPalette(context, scope) }
@@ -173,16 +175,33 @@ fun CollectionRoute(
         viewModel.authRequired.collect { currentOnOpenLogin() }
     }
 
-    val pageTransition = LocalPageTransitionState.current
-    LaunchedEffect(viewModel, pageTransition) {
-        pageTransition?.awaitNearlySettled()
-        viewModel.revealTracks()
-        tracksRevealed = true
-    }
-
-    val headerInfo = if (tracksRevealed) state.info.dataOrNull else null
+    val headerInfo = state.info.dataOrNull
 
     val songs = state.songs.dataOrNull.orEmpty()
+    val transition = LocalPageTransitionState.current
+    var tracksRevealReady by remember(transition) {
+        mutableStateOf(transition == null || !transition.isTransitioning.value || transition.progress.value >= TrackRevealProgress)
+    }
+    var coversReady by remember(transition) {
+        mutableStateOf(transition == null || !transition.isTransitioning.value)
+    }
+    LaunchedEffect(transition) {
+        if (transition == null) {
+            tracksRevealReady = true
+            coversReady = true
+            return@LaunchedEffect
+        }
+        if (!tracksRevealReady) {
+            snapshotFlow {
+                !transition.isTransitioning.value || transition.progress.value >= TrackRevealProgress
+            }.first { it }
+            tracksRevealReady = true
+        }
+        if (!coversReady) {
+            transition.awaitSettled()
+            coversReady = true
+        }
+    }
 
     val playingId by remember(connection) {
         connection.state.map { it.song?.id }.distinctUntilChanged()
@@ -210,6 +229,8 @@ fun CollectionRoute(
     val description = remember(neteaseDescription) { neteaseDescription.trim() }
     CollectionScreen(
         state = state,
+        tracksRevealReady = tracksRevealReady,
+        coversReady = coversReady,
         description = description,
         descriptionHtml = null,
         headerInfo = headerInfo,
@@ -301,6 +322,7 @@ fun CollectionRoute(
         },
         onToggleSubscribed = viewModel::toggleSubscribed,
         onRefreshDaily = viewModel::refreshDaily,
+        onLoadMore = viewModel::loadMore,
         onRetry = viewModel::load,
         onBack = onBack,
         onShare = {
@@ -323,6 +345,8 @@ fun CollectionRoute(
 @Composable
 private fun CollectionScreen(
     state: CollectionViewModel.UiState,
+    tracksRevealReady: Boolean,
+    coversReady: Boolean,
     description: String,
     descriptionHtml: String?,
 
@@ -355,6 +379,7 @@ private fun CollectionScreen(
     onShuffle: () -> Unit,
     onToggleSubscribed: () -> Unit,
     onRefreshDaily: () -> Unit,
+    onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     onBack: () -> Unit,
     onShare: () -> Unit,
@@ -439,6 +464,20 @@ private fun CollectionScreen(
         search.close()
     }
     BackHandler(enabled = search.revealed, onBack = closeSearch)
+    val currentLoadingMore by rememberUpdatedState(state.loadingMore)
+    val currentOnLoadMore by rememberUpdatedState(onLoadMore)
+    LaunchedEffect(state.hasMore, tracksRevealReady, searching) {
+        if (!state.hasMore || !tracksRevealReady || searching) return@LaunchedEffect
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val remaining = layout.visibleItemsInfo.lastOrNull()?.let { layout.totalItemsCount - it.index }
+            layout.totalItemsCount > 2 && remaining != null && remaining <= 5
+        }
+            .distinctUntilChanged()
+            .collect { nearEnd ->
+                if (nearEnd && !currentLoadingMore) currentOnLoadMore()
+            }
+    }
     val showTopShade by listState.isScrolledPast(screenWidth * 0.75f)
     ReportStatusBarAppearance(
         seed,
@@ -570,16 +609,12 @@ private fun CollectionScreen(
                         )
                     }
                 } else {
-                    val songs = tracks.dataOrNull.orEmpty()
+                    val songs = if (searching || tracksRevealReady) tracks.dataOrNull.orEmpty() else emptyList()
                     val matches = if (searching) searchResult?.matches else null
                     val songCount = matches?.size ?: songs.size
                     if (songCount > 0) {
                         if (!searching) item(key = "tracks-gap") {
-                            Box(
-                                Modifier
-                                    .animateItem(tween(200), Springs.crisp(), tween(200))
-                                    .height(24.dp)
-                            )
+                            Box(Modifier.height(24.dp))
                         }
                         items(
                             count = songCount,
@@ -605,12 +640,19 @@ private fun CollectionScreen(
                                 analysisStore = analysisStore,
                                 onClick = { onPlay(originalIndex) },
                                 menuContent = { songMenuContent(song) },
-                                modifier = Modifier
-                                    .animateItem(tween(200), Springs.crisp(), tween(200)),
+                                loadCover = searching || coversReady,
+                                modifier = if (searching) {
+                                    Modifier.animateItem(tween(200), Springs.crisp(), tween(200))
+                                } else {
+                                    Modifier
+                                },
                             )
                             if (index < songCount - 1) {
                                 VGap(4.dp)
                             }
+                        }
+                        if (!searching && state.loadingMore) item(key = "tracks-loading-more") {
+                            LoadingMore()
                         }
                         if (!searching) item(key = "footer") {
                             val info = state.info.dataOrNull

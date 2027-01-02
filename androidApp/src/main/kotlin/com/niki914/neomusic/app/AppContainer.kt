@@ -43,7 +43,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import java.io.File
 
 class AppContainer private constructor(context: Context) {
@@ -189,10 +188,11 @@ class AppContainer private constructor(context: Context) {
         titleHint: String = "",
     ): CollectionViewModel = CollectionViewModel(
         musicStore = runtime.musicStore,
+        homeStore = runtime.homeStore,
         artistStore = runtime.artistStore,
         accountStore = runtime.accountStore,
         catalogGateway = runtime.catalogGateway,
-        credentialProvider = { runBlocking { credentialStore.read()?.credential } },
+        credentialProvider = { credentialStore.read()?.credential },
         kind = kind,
         id = id,
         titleHint = titleHint,

@@ -156,7 +156,6 @@ fun ArtistRoute(
     val pageTransition = LocalPageTransitionState.current
     LaunchedEffect(viewModel, pageTransition) {
         pageTransition?.awaitNearlySettled()
-        viewModel.revealTracks()
         tracksRevealed = true
     }
 

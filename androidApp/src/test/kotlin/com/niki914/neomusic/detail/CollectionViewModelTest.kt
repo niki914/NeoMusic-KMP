@@ -7,13 +7,6 @@ import com.niki914.neomusic.domain.model.ArtistDetail
 import com.niki914.neomusic.domain.model.ArtistRef
 import com.niki914.neomusic.domain.model.AuthCredential
 import com.niki914.neomusic.domain.model.DomainError
-import com.niki914.neomusic.domain.model.HomeBlock
-import com.niki914.neomusic.domain.model.HomeCreative
-import com.niki914.neomusic.domain.model.HomeElement
-import com.niki914.neomusic.domain.model.HomeFeed
-import com.niki914.neomusic.domain.model.HomeImage
-import com.niki914.neomusic.domain.model.HomeResource
-import com.niki914.neomusic.domain.model.HomeTextTitle
 import com.niki914.neomusic.domain.model.Playlist as DomainPlaylist
 import com.niki914.neomusic.domain.model.PlaylistDetail
 import com.niki914.neomusic.domain.model.Track
@@ -43,20 +36,23 @@ class CollectionViewModelTest {
 
     private class Harness {
         val musicState = MutableStateFlow(MusicState())
+        val homeState = MutableStateFlow(HomeState())
         val artistState = MutableStateFlow(ArtistState())
         val accountState = MutableStateFlow(AccountState())
         val loadPlaylistCalls = mutableListOf<Long>()
         val loadMoreCalls = mutableListOf<Long>()
+        val loadHomeDetailCalls = mutableListOf<Pair<Long, Boolean>>()
+        val loadMoreHomeDetailCalls = mutableListOf<Long>()
         val playlistSubCalls = mutableListOf<Pair<Long, Boolean>>()
         val albumSubCalls = mutableListOf<Pair<Long, Boolean>>()
         val artistSubCalls = mutableListOf<Pair<Long, Boolean>>()
-        val gatewayDetailCalls = mutableListOf<Long>()
         val dailyCalls = mutableListOf<AuthCredential>()
         var credential: AuthCredential? = AuthCredential("test-token")
-        var playlistDetailResult: PlaylistDetail? = null
+        var homeDetailResult: PlaylistDetail? = null
+        var homeMoreDetailResult: PlaylistDetail? = null
         var playlistSubError: Throwable? = null
         var loadMoreError: Throwable? = null
-        var playlistDetailGate: CompletableDeferred<PlaylistDetail>? = null
+        var homeDetailGate: CompletableDeferred<PlaylistDetail>? = null
         var dailyTracks: List<Track> = emptyList()
         var dailyError: Throwable? = null
         var loadPlaylistEffect: ((Long) -> Unit)? = null
@@ -68,6 +64,7 @@ class CollectionViewModelTest {
             titleHint: String = "",
         ) = CollectionViewModel(
             musicStateFlow = musicState,
+            homeStateFlow = homeState,
             artistStateFlow = artistState,
             accountStateFlow = accountState,
             kind = kind,
@@ -75,6 +72,19 @@ class CollectionViewModelTest {
             titleHint = titleHint,
             loadPlaylistRequest = { loadPlaylistCalls += it; loadPlaylistEffect?.invoke(it) },
             loadMorePlaylistRequest = { loadMoreCalls += it; loadMoreError?.let { throw it } },
+            loadHomeDetailRequest = { pid, force ->
+                loadHomeDetailCalls += pid to force
+                val detail = homeDetailGate?.await() ?: homeDetailResult ?: error("no home detail")
+                homeState.value = homeState.value.copy(cachedDetails = homeState.value.cachedDetails + (pid to detail))
+                detail
+            },
+            loadMoreHomeDetailRequest = { pid ->
+                loadMoreHomeDetailCalls += pid
+                loadMoreError?.let { throw it }
+                val detail = homeMoreDetailResult ?: homeState.value.cachedDetails[pid] ?: error("no home more detail")
+                homeState.value = homeState.value.copy(cachedDetails = homeState.value.cachedDetails + (pid to detail))
+                detail
+            },
             setPlaylistSubscribedRequest = { pid, subscribed ->
                 playlistSubCalls += pid to subscribed
                 playlistSubError?.let { throw it }
@@ -84,10 +94,6 @@ class CollectionViewModelTest {
             loadArtistRequest = { },
             loadArtistSongsRequest = { },
             setArtistSubscribedRequest = { pid, subscribed -> artistSubCalls += pid to subscribed },
-            playlistDetailRequest = { pid, _ ->
-                gatewayDetailCalls += pid
-                playlistDetailGate?.await() ?: playlistDetailResult ?: error("no gateway detail")
-            },
             dailyRecommendationsRequest = { cred ->
                 dailyCalls += cred
                 dailyError?.let { throw it } ?: dailyTracks
@@ -121,7 +127,7 @@ class CollectionViewModelTest {
     )
 
     @Test
-    fun playlistProjectsFromMusicStore() = runTest {
+    fun playlistProjectsFromMusicStoreImmediately() = runTest {
         val harness = Harness()
         harness.musicState.value = MusicState(
             playlists = listOf(domainPlaylist()),
@@ -134,56 +140,71 @@ class CollectionViewModelTest {
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
-        viewModel.revealTracks()
         val state = viewModel.state.value
         assertEquals(listOf(7L), harness.loadPlaylistCalls)
-        assertTrue(harness.gatewayDetailCalls.isEmpty())
+        assertTrue(harness.loadHomeDetailCalls.isEmpty())
         assertEquals("测试歌单", state.info.dataOrNull?.title)
         assertEquals(listOf(1L, 2L), state.songs.dataOrNull?.map { it.id })
         assertEquals(setOf(1L), state.likedIds)
     }
 
     @Test
-    fun playlistFallsBackToGatewayWhenStoreEmpty() = runTest {
+    fun nonLibraryPlaylistLoadsOnceViaHomeStoreWithPagination() = runTest {
         val harness = Harness()
-        harness.playlistDetailResult = PlaylistDetail(
-            playlist = domainPlaylist(),
-            tracks = listOf(track(3L)),
-        )
-        val viewModel = harness.viewModel(
-            CollectionKind.PLAYLIST, 7L,
-            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
-        )
-
-        viewModel.revealTracks()
-        val state = viewModel.state.value
-        assertEquals(listOf(7L), harness.gatewayDetailCalls)
-        assertEquals("测试歌单", state.info.dataOrNull?.title)
-        assertEquals(listOf(3L), state.songs.dataOrNull?.map { it.id })
-    }
-
-    @Test
-    fun homePlaylistWithStoreTracksButNoMetaStillLoadsDetail() = runTest {
-        val harness = Harness()
-        harness.loadPlaylistEffect = {
-            harness.musicState.value = MusicState(
-                tracks = mapOf(1L to track(1L), 2L to track(2L)),
-                playlistTracks = mapOf(99L to listOf(1L, 2L)),
-            )
-        }
-        harness.playlistDetailResult = PlaylistDetail(
+        val initial = PlaylistDetail(
             playlist = domainPlaylist(id = 99L),
-            tracks = listOf(track(3L)),
+            tracks = listOf(track(1L), track(2L)),
+            trackIds = listOf(1L, 2L, 3L),
+            loadedTrackCount = 2,
         )
+        val expanded = PlaylistDetail(
+            playlist = domainPlaylist(id = 99L),
+            tracks = listOf(track(1L), track(2L), track(3L)),
+            trackIds = listOf(1L, 2L, 3L),
+            loadedTrackCount = 3,
+        )
+        harness.homeDetailResult = initial
+        harness.homeMoreDetailResult = expanded
         val viewModel = harness.viewModel(
             CollectionKind.PLAYLIST, 99L,
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
-        viewModel.revealTracks()
 
-        assertEquals(listOf(99L), harness.gatewayDetailCalls)
+        assertTrue(harness.loadPlaylistCalls.isEmpty())
+        assertEquals(listOf(99L to false), harness.loadHomeDetailCalls)
         assertEquals("测试歌单", viewModel.state.value.info.dataOrNull?.title)
         assertEquals(listOf(1L, 2L), viewModel.state.value.songs.dataOrNull?.map { it.id })
+        assertTrue(viewModel.state.value.hasMore)
+
+        viewModel.loadMore()
+        assertEquals(listOf(99L), harness.loadMoreHomeDetailCalls)
+        assertTrue(harness.loadMoreCalls.isEmpty())
+        assertEquals(listOf(1L, 2L, 3L), viewModel.state.value.songs.dataOrNull?.map { it.id })
+        assertEquals(false, viewModel.state.value.hasMore)
+    }
+
+    @Test
+    fun nonLibraryPlaylistProjectsCachedHomeDetailImmediatelyAndRetriesWithForce() = runTest {
+        val harness = Harness()
+        val cached = PlaylistDetail(
+            playlist = domainPlaylist(id = 88L),
+            tracks = listOf(track(5L)),
+        )
+        harness.homeState.value = HomeState(cachedDetails = mapOf(88L to cached))
+        harness.homeDetailGate = CompletableDeferred()
+        val viewModel = harness.viewModel(
+            CollectionKind.PLAYLIST, 88L,
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        assertEquals("测试歌单", viewModel.state.value.info.dataOrNull?.title)
+        assertEquals(listOf(5L), viewModel.state.value.songs.dataOrNull?.map { it.id })
+        assertEquals(listOf(88L to false), harness.loadHomeDetailCalls)
+
+        harness.homeDetailGate = null
+        harness.homeDetailResult = cached
+        viewModel.load()
+        assertEquals(listOf(88L to false, 88L to true), harness.loadHomeDetailCalls)
     }
 
     @Test
@@ -198,7 +219,6 @@ class CollectionViewModelTest {
             CollectionKind.PLAYLIST, 7L,
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
-        viewModel.revealTracks()
 
         viewModel.toggleSubscribed()
         assertEquals(listOf(7L to true), harness.playlistSubCalls)
@@ -233,7 +253,6 @@ class CollectionViewModelTest {
             CollectionKind.ALBUM, 9L,
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
-        viewModel.revealTracks()
 
         assertEquals(CollectionKind.ALBUM, viewModel.state.value.info.dataOrNull?.kind)
         assertEquals(listOf(1L), viewModel.state.value.songs.dataOrNull?.map { it.id })
@@ -258,7 +277,6 @@ class CollectionViewModelTest {
             CollectionKind.ARTIST, 11L,
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
-        viewModel.revealTracks()
 
         assertEquals(CollectionKind.ARTIST, viewModel.state.value.info.dataOrNull?.kind)
         assertEquals("简介", viewModel.state.value.biography)
@@ -300,77 +318,10 @@ class CollectionViewModelTest {
             CollectionKind.DAILY, 0L,
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
-        viewModel.revealTracks()
 
         assertEquals(1, harness.dailyCalls.size)
         assertEquals("每日推荐", viewModel.state.value.info.dataOrNull?.title)
         assertEquals(listOf(1L, 2L), viewModel.state.value.songs.dataOrNull?.map { it.id })
-    }
-
-    private fun playlistBlock(code: String, title: String, id: Long) = HomeBlock(
-        blockCode = code,
-        uiElement = HomeElement(subTitle = HomeTextTitle(title)),
-        creatives = listOf(
-            HomeCreative(
-                resources = listOf(
-                    HomeResource(
-                        resourceType = "list",
-                        resourceId = id.toString(),
-                        uiElement = HomeElement(
-                            mainTitle = HomeTextTitle("歌单$id"),
-                            subTitle = HomeTextTitle("作者$id"),
-                            image = HomeImage("https://img/$id.jpg"),
-                        ),
-                    ),
-                ),
-            ),
-        ),
-    )
-
-    @Test
-    fun displayPageProjectsMatchingBlockByCode() = runTest {
-        val homeState = MutableStateFlow(
-            HomeState(
-                restored = true,
-                feed = HomeFeed(
-                    blocks = listOf(playlistBlock("HOMEPAGE_BLOCK_PLAYLIST_RCMD", "推荐歌单", 21L)),
-                ),
-            ),
-        )
-        val viewModel = DisplayPageViewModel(
-            homeStateFlow = homeState,
-            pageKey = "HOMEPAGE_BLOCK_PLAYLIST_RCMD",
-            titleHint = "",
-            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
-        )
-
-        val page = viewModel.state.value.page.dataOrNull
-        assertNotNull(page)
-        assertEquals("推荐歌单", page?.title)
-        val list = page?.lists?.single()
-        assertTrue(list is DisplayList.Collections)
-        assertEquals(listOf(21L), (list as DisplayList.Collections).collections.map { it.id })
-    }
-
-    @Test
-    fun displayPageProjectsChartsByAlias() = runTest {
-        val homeState = MutableStateFlow(
-            HomeState(
-                restored = true,
-                charts = playlistBlock("HOMEPAGE_BLOCK_TOPLIST", "排行榜", 31L),
-            ),
-        )
-        val viewModel = DisplayPageViewModel(
-            homeStateFlow = homeState,
-            pageKey = "charts",
-            titleHint = "排行榜",
-            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
-        )
-
-        val page = viewModel.state.value.page.dataOrNull
-        assertNotNull(page)
-        val list = page?.lists?.single()
-        assertEquals(listOf(31L), (list as? DisplayList.Collections)?.collections?.map { it.id })
     }
 
     @Test
@@ -384,7 +335,6 @@ class CollectionViewModelTest {
             CollectionKind.PLAYLIST, 7L,
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
-        viewModel.revealTracks()
 
         assertTrue(viewModel.state.value.isFavorites)
         assertEquals("测试歌单", viewModel.state.value.info.dataOrNull?.title)
@@ -392,20 +342,19 @@ class CollectionViewModelTest {
     }
 
     @Test
-    fun playlistErrorStaysLoadingDuringFallbackRetryThenFails() = runTest {
+    fun playlistErrorStaysLoadingDuringHomeLoadThenFails() = runTest {
         val harness = Harness()
-        harness.playlistDetailGate = CompletableDeferred()
+        harness.homeDetailGate = CompletableDeferred()
         val viewModel = harness.viewModel(
             CollectionKind.PLAYLIST, 7L,
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
-        viewModel.revealTracks()
 
         harness.musicState.value = MusicState(playlistErrors = mapOf(7L to "曲目加载失败"))
         assertEquals(Section.Loading, viewModel.state.value.info)
         assertEquals(Section.Loading, viewModel.state.value.songs)
 
-        harness.playlistDetailGate?.completeExceptionally(IllegalStateException("no detail"))
+        harness.homeDetailGate?.completeExceptionally(IllegalStateException("no detail"))
         runCurrent()
 
         assertEquals(Section.Failed("曲目加载失败"), viewModel.state.value.info)
@@ -424,7 +373,6 @@ class CollectionViewModelTest {
             CollectionKind.PLAYLIST, 7L,
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
-        viewModel.revealTracks()
         harness.playlistSubError = DomainError.AuthenticationRequired
 
         val messages = mutableListOf<String>()
@@ -453,7 +401,6 @@ class CollectionViewModelTest {
             CollectionKind.PLAYLIST, 7L,
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
-        viewModel.revealTracks()
         assertTrue(viewModel.state.value.hasMore)
         harness.loadMoreError = DomainError.AuthenticationRequired
 
@@ -482,7 +429,6 @@ class CollectionViewModelTest {
             CollectionKind.PLAYLIST, 7L,
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
-        viewModel.revealTracks()
         assertEquals(listOf(1L), viewModel.state.value.songs.dataOrNull?.map { it.id })
 
         viewModel.close()
